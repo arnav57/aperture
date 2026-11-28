@@ -1,0 +1,10 @@
+# Directed +/-50 kHz packets: pins down the sign convention of cfo_angle_o vs truth.
+name: cfo_sign
+packets: 2
+grid: true
+snr_db: {values: [30]}
+cfo_hz: {values: [-50000, 50000]}
+channels: [A]
+noise_dbfs: -50
+gap_samples: 1500
+n_data_symbols: 2

@@ -1,0 +1,4 @@
+name: smoke
+runs:
+  - {tb: iris, top: iris_top, test: iris_stf_det_test, seeds: [1]}
+  - {tb: cordic, top: cordic, test: cordic_base_test}

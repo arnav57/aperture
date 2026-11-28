@@ -1,0 +1,11 @@
+# Near full scale (peaks clip): tests accumulator headroom and behaviour under clipping.
+name: corners_level_high
+packets: 20
+snr_db: [25, 30]
+cfo_hz: [-96000, 96000]
+channels: [A, C]
+noise_dbfs: -35
+gap_samples: [1000, 2000]
+n_data_symbols: 2
+impairments:
+  clip: true

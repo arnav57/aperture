@@ -87,7 +87,11 @@ module iris_top (
         .enet1_rx_tdata     ( enet1_rx_tdata            ),
         .enet1_rx_tvalid    ( enet1_rx_tvalid           ),
         .enet1_rx_tlast     ( enet1_rx_tlast            ),
-        .stf_det_o          ( stf_det_o                 )
+        .stf_det_o          ( stf_det_o                 ),
+        // derotated stream: no board pins yet (observed in sim under I_core)
+        .derot_i_o          (                           ),
+        .derot_q_o          (                           ),
+        .derot_valid_o      (                           )
     );
 
 endmodule : iris_top

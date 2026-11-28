@@ -1,0 +1,3 @@
+name: sweep
+runs:
+  - {tb: iris, top: iris_top, test: iris_rand_test, scenario: sweep, seeds: [1]}

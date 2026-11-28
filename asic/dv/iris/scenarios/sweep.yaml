@@ -1,0 +1,10 @@
+# Breakpoint grid: `packets` per (SNR, CFO, channel) cell. 8 x 9 x 3 x 5 = 1080 packets.
+name: sweep
+grid: true
+packets: 5
+snr_db: {values: [-5, 0, 5, 10, 15, 20, 25, 30]}
+cfo_hz: {values: [-650000, -400000, -200000, -96000, 0, 96000, 200000, 400000, 650000]}
+channels: [A, C, E]
+noise_dbfs: -50
+gap_samples: [1000, 1500]
+n_data_symbols: 2

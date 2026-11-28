@@ -20,6 +20,10 @@ parser = argparse.ArgumentParser(
 parser.add_argument("-tb", "--tb",     type=str, required=True, help='what testbench do you want to run?')
 parser.add_argument('-test', '--test', type=str, required=True, help='what testcase do you want to run?')
 parser.add_argument('-top', '--top', type=str, required=True, help='what is the top level module for this run?')
+parser.add_argument('--seed', type=int, default=None, help='stream seed for the WiFi DVIP (APERTURE_SEED) and cocotb')
+parser.add_argument('--scenario', type=str, default=None, help='DVIP scenario name or YAML path (APERTURE_SCENARIO)')
+parser.add_argument('--results-dir', type=str, default=None, help='where DVIP results go (default <sim folder>/results)')
+parser.add_argument('--waves', action=argparse.BooleanOptionalAction, default=True, help='dump waveforms (default on; regressions pass --no-waves)')
 
 #### MAIN METHOD
 
@@ -58,6 +62,7 @@ if __name__ == "__main__":
     py_exe  = sys.executable
     py_args = sys.argv
     run_cmd = f"{py_exe} " + " ".join(py_args)
+    replay_cmd = run_cmd if "--waves" in py_args else run_cmd.replace(" --no-waves", "") + " --waves"
     with open(str(sim_folder/'run_command'), 'w') as f:
         f.write(run_cmd)
 
@@ -99,18 +104,42 @@ if __name__ == "__main__":
         build_dir = sim_folder,
         build_args = build_args,
         timescale = ('1ns', '1ps'),
-        waves = True
+        waves = args['waves']
     )
     sys.path.append(str(testcase_path.parent))
-    runner.test(
+    extra_env = {
+        "APERTURE_RESULTS_DIR": args['results_dir'] or str(sim_folder / 'results'),
+        "APERTURE_REPLAY_CMD":  replay_cmd,
+    }
+    if args['seed'] is not None:
+        extra_env["APERTURE_SEED"] = str(args['seed'])
+    if args['scenario'] is not None:
+        extra_env["APERTURE_SCENARIO"] = args['scenario']
+    logger.info(f"Sim folder: {sim_folder}")
+    logger.info(f"DVIP env: {extra_env}")
+
+    results_xml = runner.test(
         hdl_toplevel = top,
         test_module  = test,
-        waves = True,
+        waves = args['waves'],
+        seed = args['seed'],
+        extra_env = extra_env,
         test_args = [
             "-suppress", "3865",
             "-voptargs=-suppress 2685,2718,2697,10908",
-        ]
+        ] + ([] if args['waves'] else [
+            # cocotb drives top ports and the monitors read internal I_core nets: keep the
+            # same -access=rw the waves path uses, or vopt makes them read-only / optimises them away
+            "-voptargs=-access=rw+/.",
+        ])
     )
+
+    # exit status reflects the cocotb results so regress.py can count failures
+    from cocotb_tools.runner import get_results
+    num_tests, num_failed = get_results(results_xml)
+    print(f"APERTURE_SIM_FOLDER={sim_folder}")
+    print(f"APERTURE_RESULT tests={num_tests} failed={num_failed}")
+    sys.exit(1 if num_failed else 0)
 
 
 

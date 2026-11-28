@@ -1,0 +1,9 @@
+# Back-to-back and overlapping packets (negative gap = overlap).
+name: corners_overlap
+packets: 20
+snr_db: [15, 30]
+cfo_hz: [-96000, 96000]
+channels: [A]
+noise_dbfs: -50
+gap_samples: [-400, 100]
+n_data_symbols: [2, 6]

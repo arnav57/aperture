@@ -1,0 +1,9 @@
+name: corners
+runs:
+  - {tb: iris, top: iris_top, test: iris_stf_det_test, seeds: [1]}
+  - {tb: iris, top: iris_top, test: iris_rand_test, scenario: corners_cfo_wrap, seeds: [1]}
+  - {tb: iris, top: iris_top, test: iris_rand_test, scenario: corners_level_low, seeds: [1]}
+  - {tb: iris, top: iris_top, test: iris_rand_test, scenario: corners_level_high, seeds: [1]}
+  - {tb: iris, top: iris_top, test: iris_rand_test, scenario: corners_overlap, seeds: [1]}
+  - {tb: iris, top: iris_top, test: iris_rand_test, scenario: fa_tone, seeds: [1]}
+  - {tb: iris, top: iris_top, test: iris_rand_test, scenario: fa_dc, seeds: [1]}

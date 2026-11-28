@@ -1,0 +1,9 @@
+# Very low input level: tests precision loss from the >>>16 scaling in stf_decision.
+name: corners_level_low
+packets: 20
+snr_db: [10, 30]
+cfo_hz: [-96000, 96000]
+channels: [A, C]
+noise_dbfs: -75
+gap_samples: [1000, 2000]
+n_data_symbols: 2

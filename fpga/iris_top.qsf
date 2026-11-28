@@ -109,6 +109,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/stf_det/rtl/stf_de
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/stf_det/rtl/stf_acf.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/stf_det/rtl/stf_energy.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/stf_det/rtl/stf_decision.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/stf_det/rtl/stf_fsm.sv
 
 # coarse_cfo
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/cfo_coarse/rtl/cfo_coarse_est.sv

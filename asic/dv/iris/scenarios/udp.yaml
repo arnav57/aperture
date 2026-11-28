@@ -1,0 +1,14 @@
+# Ethernet/packetisation corners: dropped UDP payloads, junk bytes before tlast, tight gaps.
+name: udp
+packets: 50
+snr_db: 25
+cfo_hz: [-96000, 96000]
+channels: [A, C]
+noise_dbfs: -50
+gap_samples: [0, 600]
+n_data_symbols: [2, 6]
+packetizer:
+  payload_bytes: 512
+  ifg_bytes: 12
+  drop_prob: 0.05
+  odd_prob: 0.2

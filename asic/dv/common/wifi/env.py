@@ -1,0 +1,142 @@
+"""IrisEnv: builds the stream, drives iris_top, monitors I_core, scores against truth."""
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+import numpy as np
+import cocotb
+from cocotb.triggers import Timer
+
+from .checkers import PacketResult
+from .coverage import CoverageModel
+from .delivery import Packetizer
+from .drivers import UdpRgmiiDriver
+from .events import DutEvent
+from .monitors import EdgeEventMonitor, PulseValueMonitor, SampledTraceMonitor, ValidStreamMonitor
+from .probes import IrisProbes
+from .results import ResultWriter
+from .scenario import Scenario, ScenarioConfig
+from .scoreboard import RunSummary, Scoreboard
+
+ASIC_DV = Path(__file__).resolve().parents[2]
+SCENARIO_DIR = ASIC_DV / "iris" / "scenarios"
+
+
+def load_scenario(name_or_path: str) -> ScenarioConfig:
+    """A path to a YAML file, or a name under asic/dv/iris/scenarios/."""
+    p = Path(name_or_path)
+    if not p.suffix:
+        p = SCENARIO_DIR / f"{name_or_path}.yaml"
+    if not p.is_file():
+        raise FileNotFoundError(f"scenario {name_or_path!r} not found (looked for {p})")
+    return ScenarioConfig.from_yaml(p)
+
+
+class IrisEnv:
+    def __init__(self, dut, cfg: ScenarioConfig, seed: int, out_dir: Optional[os.PathLike] = None,
+                 max_failure_dumps: int = 20):
+        self.dut = dut
+        self.cfg = cfg
+        self.seed = int(seed)
+        self.log = logging.getLogger("cocotb.iris.env")
+        self.probes = IrisProbes.from_dut(dut)
+        self.scenario = Scenario(cfg, self.seed)
+        pk = cfg.packetizer
+        self.packetizer = Packetizer(int(pk["payload_bytes"]), float(pk["drop_prob"]),
+                                     float(pk["odd_prob"]), int(pk["ifg_bytes"]), self.seed)
+        self.driver = UdpRgmiiDriver(dut, self.packetizer)
+        self.scoreboard = Scoreboard(cfg.checks)
+        self.coverage = CoverageModel(cfg)
+        root = Path(out_dir or os.environ.get("APERTURE_RESULTS_DIR") or (Path.cwd() / "results"))
+        self.writer = ResultWriter(root / f"{cfg.name}_seed{self.seed}", cfg.name, self.seed)
+        self.max_failure_dumps = max_failure_dumps
+        self.events: List[DutEvent] = []
+
+    async def _drain(self, expected_samples: int, n_payloads: int):
+        # every sample must leave the aligner; allow ~2x the line time of all frames
+        timeout_us = 50 + 25 * max(1, n_payloads)
+        waited = 0
+        while self.iq_mon.count < expected_samples and waited < timeout_us:
+            await Timer(1, "us")
+            waited += 1
+        if self.iq_mon.count < expected_samples:
+            self.log.error("drain timeout: %d of %d samples left the aligner", self.iq_mon.count, expected_samples)
+        await Timer(5, "us")     # let the STF/CFO/derotator pipelines finish
+
+    async def run(self) -> Tuple[List[PacketResult], RunSummary]:
+        from dv.iris.seq import iris_powerup_seq
+
+        stream = self.scenario.build()
+        self.log.info("scenario %s seed %d: %d packets, %d samples, noise %.1f dBFS",
+                      self.cfg.name, self.seed, len(stream.truths), stream.n_samples, stream.meta["noise_dbfs"])
+
+        await iris_powerup_seq(self.dut)
+
+        pr = self.probes
+        self.iq_mon = ValidStreamMonitor(pr.iq_valid, pr.i, pr.q, pr.clk_period_ps, "aligner").start()
+        dbg = self.cfg.debug
+        snap = pr.stf_debug if (dbg.get("stf_decision") and pr.stf_debug) else None
+        EdgeEventMonitor(pr.stf_det, self.iq_mon, "stf_det", self.events, snapshot=snap).start()
+        if pr.stf_raw is not None:     # raw proposal before stf_fsm: debug / diagnostics only
+            EdgeEventMonitor(pr.stf_raw, self.iq_mon, "stf_raw", self.events, snapshot=snap).start()
+        self.floor_mon = None
+        if int(dbg.get("floor_trace_every") or 0) > 0 and pr.floor_debug:
+            self.floor_mon = SampledTraceMonitor(pr.iq_valid, pr.floor_debug, self.iq_mon,
+                                                 int(dbg["floor_trace_every"])).start()
+        if pr.cfo_valid is not None:
+            PulseValueMonitor(pr.cfo_valid, pr.cfo_angle, self.iq_mon, "cfo", self.events).start()
+        self.derot_mon = None
+        if pr.derot_valid is not None:
+            self.derot_mon = ValidStreamMonitor(pr.derot_valid, pr.derot_i, pr.derot_q, pr.clk_period_ps, "derot").start()
+
+        log = await self.driver.send(stream)
+        await self._drain(log.delivered_samples, log.payloads_sent)
+
+        results, summary = self.scoreboard.finalize(
+            stream, log, self.events, self.iq_mon.iq(),
+            iq_derot=self.derot_mon.iq() if self.derot_mon else None,
+            sample_cycles=self.iq_mon.cycles(), scenario=self.cfg.name, seed=self.seed)
+        self.coverage.sample(stream.params, noise_dbfs=stream.meta["noise_dbfs"], log=log, truths=stream.truths)
+        out = self.writer.write(results, summary, self.coverage)
+        if self.floor_mon is not None and self.floor_mon.rows:
+            self.writer.write_trace("floor_trace.csv", self.floor_mon.rows)
+        dumped = 0
+        for r in results:
+            if (r.hard_fail or r.perf) and dumped < self.max_failure_dumps:
+                self.writer.dump_failure(r, stream)
+                dumped += 1
+        self._report(results, summary, out)
+        return results, summary
+
+    def _report(self, results: List[PacketResult], summary: RunSummary, out: Path):
+        det = [r for r in results if r.metrics.get("detected")]
+        lat = [r.metrics["latency_samples"] for r in det]
+        cfo = [r.metrics["cfo_err_hz"] for r in det if r.metrics.get("cfo_err_hz") is not None]
+        raw_fa = summary.meta.get("raw_false_alarms")
+        lines = [
+            f"packets {summary.n_packets}: PASS {summary.counts['PASS']}, PERF {summary.counts['PERF']}, "
+            f"HARD_FAIL {summary.counts['HARD_FAIL']}",
+            f"detected {len(det)}/{len(results)}"
+            + (f", latency samples min/mean/max {min(lat)}/{np.mean(lat):.1f}/{max(lat)}" if lat else ""),
+            (f"CFO error RMS {np.sqrt(np.mean(np.square(cfo))) / 1e3:.2f} kHz, worst {max(map(abs, cfo)) / 1e3:.2f} kHz"
+             if cfo else "CFO: no estimates"),
+            f"false alarms {summary.false_alarms} in {summary.noise_seconds * 1e3:.2f} ms of noise"
+            + (f" (raw proposals in noise: {raw_fa})" if raw_fa is not None else ""),
+            f"results: {out}",
+        ]
+        if summary.hard_fail:
+            lines.append("stream hard failures: " + "; ".join(summary.hard_fail))
+        for tag, fa_list in (("false alarm", summary.meta.get("false_alarms_detail", [])),
+                             ("ignored early rise", summary.meta.get("early_rises_ignored", []))):
+            for fa in fa_list[:20]:
+                d = fa.get("debug") or {}
+                lines.append(
+                    f"{tag} @ sample {fa['sample']}: |acf|^2={d.get('acf_abs_sq')} thr={d.get('threshold_r')} "
+                    f"acf_shift=({d.get('acf_raw_re_shift')},{d.get('acf_raw_im_shift')}) E_shift={d.get('energy_shift')} "
+                    f"energy={d.get('energy_i')} floor={d.get('floor_r')} gate_d2={d.get('above_energy_floor_dNr')} "
+                    f"cyc_since_sample={d.get('cycles_since_sample')}")
+        for ln in lines:
+            self.log.info(ln)

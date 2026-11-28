@@ -1,0 +1,9 @@
+# No packets, a CW tone over noise: anything stf_det does here is a false alarm.
+# A tone is periodic at every lag, so the Schmidl-Cox metric sees a plateau.
+name: fa_tone
+packets: 0
+noise_dbfs: -50
+lead_samples: 2000
+tail_samples: 60000
+impairments:
+  tone: {freq_hz: [-5000000, 5000000], rel_db: [0, 20]}

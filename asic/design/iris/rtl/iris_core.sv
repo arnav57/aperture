@@ -10,7 +10,13 @@ module iris_core (
     input wire [7:0] enet1_rx_tdata,
     input wire       enet1_rx_tlast,
 
-    output wire      stf_det_o
+    output wire      stf_det_o,
+
+    // Derotated (coarse-CFO-corrected) sample stream. Exposed so synthesis keeps the
+    // CFO path and DV can observe it; the LTF/CSI stages will consume it next.
+    output wire signed [15:0] derot_i_o,
+    output wire signed [15:0] derot_q_o,
+    output wire               derot_valid_o
 
 );
     // Byte Aligner Outputs
@@ -69,7 +75,10 @@ module iris_core (
     	.IQ_valid_o (iq_derot_valid)
     );
 
-    assign stf_det_o = stf_det;
+    assign stf_det_o     = stf_det;
+    assign derot_i_o     = i_derot;
+    assign derot_q_o     = q_derot;
+    assign derot_valid_o = iq_derot_valid;
 
 endmodule : iris_core
 

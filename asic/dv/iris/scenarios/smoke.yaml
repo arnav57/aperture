@@ -1,0 +1,9 @@
+# Clean packets: should all be detected, on time, with a good CFO estimate.
+name: smoke
+packets: 20
+snr_db: 30
+cfo_hz: [-96000, 96000]          # 2.4 GHz realistic range (+/-40 ppm combined)
+channels: [A]
+noise_dbfs: -50
+gap_samples: [1000, 2000]
+n_data_symbols: [2, 4]

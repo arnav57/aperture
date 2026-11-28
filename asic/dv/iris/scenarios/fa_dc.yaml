@@ -1,0 +1,8 @@
+# No packets, a DC offset over noise (DC is also periodic at lag 16).
+name: fa_dc
+packets: 0
+noise_dbfs: -50
+lead_samples: 2000
+tail_samples: 60000
+impairments:
+  dc: {frac_fs: [0.005, 0.02]}

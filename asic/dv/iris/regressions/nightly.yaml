@@ -1,0 +1,4 @@
+name: nightly
+runs:
+  - {tb: iris, top: iris_top, test: iris_rand_test, scenario: nightly, seeds: 4, seed_base: 1000}
+  - {tb: iris, top: iris_top, test: iris_rand_test, scenario: udp, seeds: 1, seed_base: 2000}

@@ -38,6 +38,9 @@ module stf_det (
 
     logic signed [35:0] energy;
 
+    logic stf_proposed;   // raw decision from stf_decision
+    logic floor_stop;     // stf_fsm -> stf_decision: freeze the noise floor
+
 /// Lag 16 Autocorrelator + Delay Line
     stf_acf I_stf_acf (
         .clk_i ( clk_i ),
@@ -73,12 +76,28 @@ module stf_det (
     stf_decision I_stf_decision (
     	.clk_i    (clk_i),
     	.rstn_i   (rstn_i),
+        .IQ_valid_i (IQ_valid_i),
+        .floor_stop_i (floor_stop),
         // from stf_acf
     	.acf_re_i (acf_raw_re),
     	.acf_im_i (acf_raw_im),
         // from stf_energy
     	.energy_i (energy),
-    	.stf_det_o(stf_det_o)
+    	.stf_proposed_o(stf_proposed)
+    );
+
+/// STF qualification FSM: needs NUM_STF_HIGH consecutive proposals, then a one-cycle
+/// stf_det_o pulse (starts cfo_coarse_est) and a NUM_STF_TIMEOUT hold-off.
+    stf_fsm #(
+        .NUM_STF_HIGH    ( 16  ),   // <= ~57: FOUND + 8 skip + 64 sum must end inside the STF
+        .NUM_STF_TIMEOUT ( 400 )    // covers LTF/SIG/DATA0; long packets need an energy-based exit
+    ) I_stf_fsm (
+        .clk_i          ( clk_i        ),
+        .rstn_i         ( rstn_i       ),
+        .IQ_valid_i     ( IQ_valid_i   ),
+        .stf_proposed_i ( stf_proposed ),
+        .stf_det_o      ( stf_det_o    ),
+        .floor_stop_o   ( floor_stop   )
     );
 
     assign acf_re_o = acf_raw_re;

@@ -1,0 +1,14 @@
+# Everything random across the realistic envelope. Size `packets` from measured packets/minute.
+name: nightly
+packets: 300
+snr_db: [-5, 30]
+cfo_hz: [-96000, 96000]
+channels: [A, B, C, D, E, F]
+noise_dbfs: [-60, -45]
+gap_samples: [200, 3000]
+n_data_symbols: [2, 10]
+impairments:
+  sfo: {tied_to_cfo: true}
+  phase_noise: {linewidth_hz: [0, 500]}
+  iq: {gain_db: [0, 0.5], phase_deg: [0, 3]}
+  dc: {frac_fs: [0, 0.002]}

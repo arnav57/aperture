@@ -6,6 +6,7 @@
 ../design/stf_det/rtl/stf_acf.sv
 ../design/stf_det/rtl/stf_energy.sv
 ../design/stf_det/rtl/stf_decision.sv
+../design/stf_det/rtl/stf_fsm.sv
 ../design/cfo_coarse/rtl/cfo_coarse.sv
 ../design/cfo_coarse/rtl/cfo_coarse_est.sv
 ../design/cfo_coarse/rtl/cfo_derotate.sv
