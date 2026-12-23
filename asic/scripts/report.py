@@ -166,7 +166,11 @@ def build(rows, sums, pd_target):
     parts.append("<h2>Runs</h2>" + table(["scenario", "seed", "packets", "PASS", "PERF", "HARD_FAIL",
                                           "false alarms", "FA / s", "passed", "stream hard failures"], srows))
 
-    pk = [r for r in rows if r["params"]]
+    allpk = [r for r in rows if r["params"]]
+    # Pd / pass-rate statistics use clean packets only: a packet overlapped by another, or hit
+    # by a dropped UDP payload, is missed for reasons that have nothing to do with its SNR.
+    pk = [r for r in allpk if not (r["truth"].get("overlapped") or r["truth"].get("damaged"))]
+    n_excl = len(allpk) - len(pk)
     # Pd per (channel, snr bin)
     det = defaultdict(lambda: [0, 0])
     ontime = defaultdict(lambda: [0, 0])
@@ -195,9 +199,11 @@ def build(rows, sums, pd_target):
                 bp = bins[i][0]
                 break
         brows.append([ch, f"{bp} dB" if bp is not None else "not reached", sum(n for *_, n in bins),
-                      " ".join(f"{sb}:{p:.0%}" for sb, p, _ in bins)])
+                      " ".join(f"{sb}:{p:.0%} (n={n})" for sb, p, n in bins)])
     parts.append(f"<h2>Breakpoints</h2><p>Lowest SNR bin (5 dB, lower edge) from which Pd stays at or above "
-                 f"{pd_target:.0%} for every higher bin.</p>"
+                 f"{pd_target:.0%} for every higher bin. Clean packets only: {n_excl} overlapped or "
+                 f"UDP-damaged packets are excluded here and counted in the flag table. Bins with few "
+                 f"packets (n) are not meaningful; the sweep regression is sized for these curves.</p>"
                  + table(["channel", f"Pd &ge; {pd_target:.0%} from", "packets", "Pd per SNR bin"], brows))
 
     parts.append("<h2>Detection</h2>")
@@ -242,12 +248,12 @@ def build(rows, sums, pd_target):
                          "CFO bin (100 kHz, lower edge)", "SNR bin (dB)"))
 
     # flags + failures
-    flags = Counter(f for r in pk for f in r["perf"])
-    hard = Counter(f for r in pk for f in r["hard_fail"])
+    flags = Counter(f for r in allpk for f in r["perf"])
+    hard = Counter(f for r in allpk for f in r["hard_fail"])
     parts.append("<h2>Flags</h2>" + table(["flag", "kind", "packets"],
                  [[html.escape(k), "hard", v] for k, v in hard.most_common()] +
                  [[html.escape(k), "perf", v] for k, v in flags.most_common()]))
-    fails = [r for r in pk if r["hard_fail"]] + [r for r in pk if not r["hard_fail"] and r["perf"]]
+    fails = [r for r in allpk if r["hard_fail"]] + [r for r in allpk if not r["hard_fail"] and r["perf"]]
     frows = []
     for r in fails[:100]:
         p = r["params"]

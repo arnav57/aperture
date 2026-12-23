@@ -146,17 +146,39 @@ class EdgeEventMonitor(_Task):
 
 
 class PulseValueMonitor(_Task):
-    """Valid pulse + value bus -> DutEvent(kind='pulse', value=signed value)."""
+    """Valid pulse + value bus -> DutEvent(kind='pulse', value=...).
 
-    def __init__(self, valid, value, counter: ValidStreamMonitor, source: str, events: List[DutEvent]):
+    value may be None (pulse only). signed=False reads the bus as unsigned (e.g. a sample index).
+    extra: optional {name: handle} read on the same edge into DutEvent.debug (unsigned).
+    """
+
+    def __init__(self, valid, value, counter: ValidStreamMonitor, source: str, events: List[DutEvent],
+                 signed: bool = True, extra: Optional[Dict[str, object]] = None):
         self.valid, self.value, self.counter, self.source, self.events = valid, value, counter, source, events
+        self.signed, self.extra = signed, extra
+
+    def _val(self) -> Optional[int]:
+        if self.value is None:
+            return None
+        try:
+            return _signed(self.value) if self.signed else int(self.value.value)
+        except (ValueError, TypeError):
+            return None
 
     async def _run(self):
         while True:
             await RisingEdge(self.valid)
             await ReadOnly()
+            dbg = None
+            if self.extra:
+                dbg = {}
+                for k, h in self.extra.items():
+                    try:
+                        dbg[k] = int(h.value)
+                    except (ValueError, TypeError):
+                        dbg[k] = None
             self.events.append(DutEvent(self.source, "pulse", self.counter.count - 1,
-                                        self.counter.cycle_now(), _signed(self.value)))
+                                        self.counter.cycle_now(), self._val(), debug=dbg))
 
 
 class SampledTraceMonitor(_Task):

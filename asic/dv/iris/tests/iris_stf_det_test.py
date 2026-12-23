@@ -2,7 +2,7 @@
 
 iris_stf_det_test   smoke scenario (30 dB, flat channel, |CFO| <= 96 kHz): every packet is
                     detected before the deadline, the CFO estimate is within target, no false
-                    alarms, no hard failures.
+                    alarms, no hard failures, and the LTF is found at stf_start + 319 for every packet.
 iris_cfo_sign_test  +/-50 kHz packets: cfo_angle_o has the same sign and scale as the truth.
 """
 import os
@@ -29,6 +29,12 @@ async def iris_stf_det_test(dut):
     assert not late, f"late detections (pkt, latency samples): {late}"
     assert not cfo_bad, f"CFO error over target (pkt, Hz): {cfo_bad}"
     assert summary.false_alarms == 0, f"{summary.false_alarms} false alarms at samples {summary.meta['false_alarm_samples']}"
+    # LTF stage (ltf_ccf + ltf_samp, handshake back to stf_fsm)
+    if env.probes.ltf_found is not None:
+        no_ltf = [r.pkt_id for r in results if not r.metrics.get("ltf_found")]
+        bad_idx = [(r.pkt_id, r.metrics.get("lts1_err")) for r in results if "ltf_index" in r.perf]
+        assert not no_ltf, f"LTF not found for packets: {no_ltf}"
+        assert not bad_idx, f"lts1_end off (pkt, samples from stf_start+319): {bad_idx}"
 
 
 @cocotb.test()

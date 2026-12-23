@@ -12,6 +12,10 @@
 ../design/cfo_coarse/rtl/cfo_derotate.sv
 ../design/math/rtl/cmp_mul.sv
 ../design/math/rtl/cmp_abs_sq.sv
+../design/math/rtl/adder_tree.sv
+../design/ltf/rtl/ltf.sv
+../design/ltf/rtl/ltf_ccf.sv
+../design/ltf/rtl/ltf_samp.sv
 ../design/cordic/rtl/cordic.sv
 ../design/cordic/rtl/cordic_fold.sv
 ../design/cordic/rtl/cordic_prefold.sv

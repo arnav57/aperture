@@ -241,6 +241,73 @@ class DerotChecker(Checker):
             res.perf.append("derot_gain")
 
 
+LTS1_END_OFFSET = 319     # last sample of LTS1 (LTF symbol 2) relative to stf_start: 160 + 32 + 64 + 63
+
+
+def unwrap16(idx16: int, near: int) -> int:
+    """16-bit sample index from the RTL -> the full index closest to `near` (the event's sample)."""
+    return near + ((int(idx16) - near + 32768) % 65536) - 32768
+
+
+class LtfChecker(Checker):
+    """After each stf_det, ltf_samp must answer exactly once (ltf_found or ltf_miss). On a found,
+    lts1_end must sit at the end of LTS1 (stf_start + 319, later by up to the channel span) and
+    lts0_end 64 (+/-1) samples before it."""
+    name = "ltf"
+
+    def check(self, ctx, res):
+        t = ctx.truth
+        m = res.metrics
+        found = ctx.of("ltf_found", "pulse")
+        miss = ctx.of("ltf_miss", "pulse")
+        rise = m.get("rise_sample")
+        if rise is None:
+            if found:
+                res.perf.append("ltf_without_detection")
+            return
+        win = int(self.checks.get("ltf_result_window", 400))
+        stop = rise + win if ctx.next_stf_start is None else min(rise + win, ctx.next_stf_start)
+        found = [e for e in found if rise <= e.sample < stop]
+        miss = [e for e in miss if rise <= e.sample < stop]
+        m["ltf_found"] = int(bool(found))
+        m["ltf_found_pulses"] = len(found)
+        m["ltf_miss_pulses"] = len(miss)
+        if found and miss:
+            self.flag(res, t, "ltf_found_and_miss", hard=True)
+        if len(found) > 1:
+            self.flag(res, t, "multiple_ltf_found", hard=True)
+        if len(miss) > 1:
+            self.flag(res, t, "multiple_ltf_miss", hard=True)
+        if not found and not miss:
+            self.flag(res, t, "no_ltf_result", hard=True)
+            return
+        if not found:
+            res.perf.append("ltf_miss")
+            m["ltf_miss_sample"] = miss[0].sample
+            m["ltf_miss_after_rise"] = miss[0].sample - rise
+            return
+        f = found[0]
+        if f.value is None:
+            return
+        lts1 = unwrap16(f.value, f.sample)
+        expected = t.stf_start + LTS1_END_OFFSET
+        m["lts1_end"] = lts1
+        m["lts1_expected"] = expected
+        m["lts1_err"] = lts1 - expected
+        m["ltf_found_sample"] = f.sample
+        m["ltf_found_after_lts1"] = f.sample - lts1        # processing latency in samples
+        lo = -int(self.checks.get("lts1_early_tol", 1))
+        hi = int(self.checks.get("lts1_late_tol", 2)) + int(t.channel_span)
+        if not lo <= m["lts1_err"] <= hi:
+            res.perf.append("ltf_index")
+        if f.debug and f.debug.get("lts0_end") is not None:
+            lts0 = unwrap16(f.debug["lts0_end"], f.sample)
+            m["lts0_end"] = lts0
+            m["lts_gap"] = lts1 - lts0
+            if not 63 <= m["lts_gap"] <= 65:
+                self.flag(res, t, "lts_gap", hard=True)     # ltf_samp only pairs peaks 63..65 apart
+
+
 def byte_align_check(iq_in: np.ndarray, expected: np.ndarray) -> Tuple[List[str], np.ndarray]:
     """Aligner output must equal the delivered stimulus sample-for-sample.
     Returns (stream-level hard failures, indices of mismatching samples)."""

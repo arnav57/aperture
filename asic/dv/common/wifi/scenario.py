@@ -81,6 +81,9 @@ DEFAULT_CHECKS = {
     "fa_ignore_first": 1024,       # noise-floor EMA settling after reset, not counted as false alarms
     "packet_guard_post": 200,      # samples after a packet still attributed to it
     "cfo_pulse_window": 400,       # samples after the first rise to look for cfo_valid
+    "ltf_result_window": 400,      # samples after the stf_det rise to look for ltf_found / ltf_miss
+    "lts1_early_tol": 1,           # lts1_end may be this many samples before stf_start + 319
+    "lts1_late_tol": 2,            # ... and this many after it, plus the channel span (multipath)
 }
 
 DEFAULT_DEBUG = {

@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .checkers import (CfoChecker, Checker, DerotChecker, EventMatcher, PacketContext,
+from .checkers import (CfoChecker, Checker, DerotChecker, EventMatcher, LtfChecker, PacketContext,
                        PacketResult, StfDetChecker, byte_align_check)
 from .delivery import DeliveryLog
 from .events import DutEvent
@@ -41,9 +41,11 @@ class RunSummary:
 
 
 class Scoreboard:
-    def __init__(self, checks: Dict[str, Any], checkers: Optional[List[Checker]] = None):
+    def __init__(self, checks: Dict[str, Any], checkers: Optional[List[Checker]] = None, ltf: bool = False):
+        """ltf: the DUT has the LTF stage (env sets it when the ltf probes exist)."""
         self.checks = checks
-        self.checkers = checkers or [StfDetChecker(checks), CfoChecker(checks), DerotChecker(checks)]
+        self.checkers = checkers or ([StfDetChecker(checks), CfoChecker(checks), DerotChecker(checks)]
+                                     + ([LtfChecker(checks)] if ltf else []))
 
     def finalize(self, stream, log: DeliveryLog, events: List[DutEvent],
                  iq_in: np.ndarray, iq_derot: Optional[np.ndarray] = None,
@@ -89,6 +91,10 @@ class Scoreboard:
                       "delivered_samples": log.delivered_samples, "captured_samples": int(len(iq_in))},
             meta={**stream.meta, "false_alarm_samples": [e.sample for e in fas],
                   "raw_false_alarms": len(raw_fas) if has_raw else None,
+                  # FSM false alarms the LTF stage confirmed (bad) vs rejected (the handshake working)
+                  "ltf_false_alarms": len([e for e in noise if e.source == "ltf_found" and e.sample >= ignore]),
+                  "ltf_false_alarm_samples": [e.sample for e in noise if e.source == "ltf_found" and e.sample >= ignore],
+                  "ltf_misses_in_noise": len([e for e in noise if e.source == "ltf_miss" and e.sample >= ignore]),
                   "false_alarms_detail": [{"sample": e.sample, "cycle": e.cycle, "debug": e.debug} for e in fas],
                   "early_rises_ignored": [{"sample": e.sample, "cycle": e.cycle, "debug": e.debug}
                                           for e in noise if e.source == "stf_det" and e.kind == "rise"

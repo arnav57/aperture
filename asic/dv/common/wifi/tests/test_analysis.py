@@ -198,3 +198,70 @@ def test_raw_proposal_metrics_and_fsm_level_false_alarms():
     assert m["raw_latency_samples"] == 30 and m["raw_high_samples"] == 128 and m["raw_rises_in_body"] == 1
     assert results[0].status == "PASS"           # raw blips are diagnostics, not failures
     assert summary.false_alarms == 0 and summary.meta["raw_false_alarms"] == 1
+
+
+# ------------------------------------------------------------------ LTF handshake
+def ltf_events(stream, err=0, gap=64, found_at=330):
+    """ltf_found pulse per packet with 16-bit indices, like the RTL drives them."""
+    ev = []
+    for t in stream.truths:
+        lts1 = t.stf_start + 319 + err
+        ev.append(DutEvent("ltf_found", "pulse", t.stf_start + found_at, 0, lts1 % 65536,
+                           debug={"lts0_end": (lts1 - gap) % 65536}))
+    return ev
+
+
+def run_ltf(cfg, stream, events):
+    log = DeliveryLog(stream.n_samples)
+    iq_in = log.expected_dut_iq(stream.iq)
+    return Scoreboard(cfg.checks, ltf=True).finalize(stream, log, events, iq_in,
+                                                     sample_cycles=np.arange(len(iq_in)) * 10)
+
+
+def test_ltf_found_at_lts1_end_passes():
+    cfg, s = make_stream()
+    results, summary = run_ltf(cfg, s, good_events(s) + ltf_events(s))
+    assert [r.status for r in results] == ["PASS"] * 3, [r.perf + r.hard_fail for r in results]
+    m = results[0].metrics
+    assert m["ltf_found"] == 1 and m["lts1_err"] == 0 and m["lts_gap"] == 64
+    assert m["lts1_end"] == s.truths[0].stf_start + 319
+
+
+def test_ltf_index_wraps_past_16_bits():
+    cfg, s = make_stream()
+    shift = 70000                                     # move everything past 2^16
+    ev = [DutEvent(e.source, e.kind, e.sample + shift, e.cycle, e.value, e.debug) for e in good_events(s)]
+    for t in s.truths:
+        t.stf_start += shift
+        t.fields = {k: f.shifted(shift) for k, f in t.fields.items()}
+    s.noise_regions = [(a + shift, b + shift) for a, b in s.noise_regions]
+    ev += ltf_events(s)
+    log = DeliveryLog(s.n_samples + shift)
+    s.iq = np.concatenate([np.zeros((shift, 2), dtype=s.iq.dtype), s.iq])
+    results, _ = Scoreboard(cfg.checks, ltf=True).finalize(s, log, ev, log.expected_dut_iq(s.iq))
+    assert all(r.metrics["lts1_err"] == 0 for r in results), [r.metrics.get("lts1_err") for r in results]
+
+
+def test_ltf_bad_index_miss_and_missing_answer():
+    cfg, s = make_stream()
+    t0, t1, t2 = s.truths
+    ev = good_events(s) + [e for e in ltf_events(s, err=6) if t0.start <= e.sample < t0.end + 400]
+    ev.append(DutEvent("ltf_miss", "pulse", t1.stf_start + 360, 0))         # pkt 1: LTF stage gave up
+    results, _ = run_ltf(cfg, s, ev)                                        # pkt 2: no answer at all
+    assert "ltf_index" in results[0].perf
+    assert "ltf_miss" in results[1].perf and results[1].metrics["ltf_found"] == 0
+    assert "no_ltf_result" in results[2].hard_fail
+
+
+def test_ltf_false_alarm_stats_in_noise():
+    cfg, s = make_stream()
+    noise_at = s.truths[-1].end + 600
+    ev = good_events(s) + ltf_events(s) + [
+        DutEvent("stf_det", "rise", noise_at, 0),
+        DutEvent("ltf_miss", "pulse", noise_at + 300, 0),                   # rejected by the LTF stage
+        DutEvent("stf_det", "rise", noise_at + 400, 0),
+        DutEvent("ltf_found", "pulse", noise_at + 680, 0, 0, debug={"lts0_end": 0})]  # confirmed: bad
+    results, summary = run_ltf(cfg, s, ev)
+    assert summary.false_alarms == 2
+    assert summary.meta["ltf_misses_in_noise"] == 1
+    assert summary.meta["ltf_false_alarms"] == 1

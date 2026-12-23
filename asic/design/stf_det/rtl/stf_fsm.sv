@@ -3,13 +3,18 @@
 
 module stf_fsm #(
     parameter int NUM_STF_HIGH    = 100,  // consecutive samples stf_proposed must stay high before STF_FOUND
-    parameter int NUM_STF_TIMEOUT = 100   // samples to stay in STF_TIMEOUT (floor frozen, no re-trigger)
+    parameter int NUM_STF_TIMEOUT = 100,  // samples to stay in STF_TIMEOUT after the LTF is found (floor frozen, no re-trigger)
+    parameter int NUM_LTF_WAIT    = 512   // watchdog: max samples in LTF_WAIT if the LTF stage never answers
 ) (
     input wire clk_i,
     input wire rstn_i,
 
     input wire IQ_valid_i,
     input wire stf_proposed_i,
+
+    // LTF stage handshake (1-cycle pulses, only acted on in LTF_WAIT)
+    input wire ltf_found_i,   // LTS0/LTS1 pair found: real packet, hold off for NUM_STF_TIMEOUT
+    input wire ltf_miss_i,    // no LTF after FOUND: false alarm, re-arm immediately
 
     // FSM Outputs
     output wire stf_det_o,
@@ -26,15 +31,19 @@ module stf_fsm #(
     end
     assign stf_proposed_rising = (stf_proposed_i & ~stf_proposed_d1r);
 
-    typedef enum logic [1:0] {
-        IDLE,        // 2'd0
-        STF_HOLD,    // 2'd1
-        STF_FOUND,   // 2'd2
-        STF_TIMEOUT  // 2'd3
+    typedef enum logic [2:0] {
+        IDLE,        // 3'd0
+        STF_HOLD,    // 3'd1
+        STF_FOUND,   // 3'd2
+        STF_TIMEOUT, // 3'd3
+        LTF_WAIT     // 3'd4
     } e_stf_fsm_st;
     e_stf_fsm_st stf_st_r;
 
-    localparam int STF_CNT_WIDTH = (NUM_STF_HIGH > NUM_STF_TIMEOUT) ? $clog2(NUM_STF_HIGH) : $clog2(NUM_STF_TIMEOUT);
+    localparam int MAX_CNT       = (NUM_STF_HIGH > NUM_STF_TIMEOUT)
+                                 ? ((NUM_STF_HIGH > NUM_LTF_WAIT) ? NUM_STF_HIGH : NUM_LTF_WAIT)
+                                 : ((NUM_STF_TIMEOUT > NUM_LTF_WAIT) ? NUM_STF_TIMEOUT : NUM_LTF_WAIT);
+    localparam int STF_CNT_WIDTH = $clog2(MAX_CNT);
     logic [STF_CNT_WIDTH-1:0] stf_cnt_r;
 
     always_ff @(posedge clk_i, negedge rstn_i) begin
@@ -42,7 +51,7 @@ module stf_fsm #(
     	    stf_st_r  <= IDLE;
             stf_cnt_r <= STF_CNT_WIDTH'(0);
     	end else begin
-    	    unique case (stf_st_r)
+    	    case (stf_st_r)
 
     			(IDLE): begin
     			    // wait for posedge on stf_det_i
@@ -69,13 +78,33 @@ module stf_fsm #(
                 end
 
                 (STF_FOUND): begin
-                    // this sends out a pulse on stf_det_o
-                    stf_st_r  <= STF_TIMEOUT;
+                    // this sends out a pulse on stf_det_o (starts cfo_coarse_est and the LTF search)
+                    stf_st_r  <= LTF_WAIT;
                     stf_cnt_r <= STF_CNT_WIDTH'(0);
                 end
 
+                (LTF_WAIT): begin
+                    // floor frozen while the LTF stage decides if this was a real packet
+                    if (ltf_found_i) begin
+                        stf_cnt_r <= STF_CNT_WIDTH'(0);
+                        stf_st_r  <= STF_TIMEOUT;
+                    end else if (ltf_miss_i) begin
+                        // false alarm: no LTF, re-arm straight away
+                        stf_cnt_r <= STF_CNT_WIDTH'(0);
+                        stf_st_r  <= IDLE;
+                    end else if (IQ_valid_i) begin
+                        if (stf_cnt_r == NUM_LTF_WAIT - STF_CNT_WIDTH'(1)) begin
+                            // watchdog: LTF stage never answered
+                            stf_cnt_r <= STF_CNT_WIDTH'(0);
+                            stf_st_r  <= IDLE;
+                        end else begin
+                            stf_cnt_r <= stf_cnt_r + STF_CNT_WIDTH'(1);
+                        end
+                    end
+                end
+
                 (STF_TIMEOUT): begin
-                    // wait for NUM_STF_TIMEOUT samples
+                    // LTF confirmed: wait for NUM_STF_TIMEOUT samples (rest of SIG / first DATA)
                     if (IQ_valid_i) begin
                         if (stf_cnt_r == NUM_STF_TIMEOUT - STF_CNT_WIDTH'(1)) begin
                             // cnt is reached
@@ -85,6 +114,11 @@ module stf_fsm #(
                             stf_cnt_r <= stf_cnt_r + STF_CNT_WIDTH'(1);
                         end
                     end
+                end
+
+                default: begin
+                    stf_cnt_r <= STF_CNT_WIDTH'(0);
+                    stf_st_r  <= IDLE;
                 end
 
     		endcase

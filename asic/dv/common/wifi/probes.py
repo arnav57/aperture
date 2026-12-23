@@ -35,6 +35,10 @@ class IrisProbes:
     stf_state: Optional[Any] = None    # stf_fsm state register
     stf_debug: Optional[Dict[str, Any]] = None   # stf_decision internals, snapshotted on each stf_det rise
     floor_debug: Optional[Dict[str, Any]] = None # energy vs noise floor, traced every N samples
+    ltf_found: Optional[Any] = None    # ltf_samp: LTS0/LTS1 pair found (1-cycle pulse)
+    ltf_miss: Optional[Any] = None     # ltf_samp: no LTF after stf_det (1-cycle pulse)
+    lts0_end: Optional[Any] = None     # 16-bit sample index of the LTS0 peak (valid with ltf_found)
+    lts1_end: Optional[Any] = None     # 16-bit sample index of the LTS1 peak (valid with ltf_found)
     clk_period_ps: float = DP_CLK_PERIOD_PS
 
     @classmethod
@@ -68,4 +72,8 @@ class IrisProbes:
             derot_q=_opt(core, "q_derot"),
             stf_debug=stf_debug or None,
             floor_debug=floor_debug or None,
+            ltf_found=_opt(core, "ltf_found"),
+            ltf_miss=_opt(core, "ltf_miss"),
+            lts0_end=_opt(core, "lts0_end_o"),
+            lts1_end=_opt(core, "lts1_end_o"),
         )

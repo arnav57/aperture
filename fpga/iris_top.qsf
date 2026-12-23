@@ -95,6 +95,12 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ethernet/rtl/ether
 # math
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/math/rtl/cmp_abs_sq.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/math/rtl/cmp_mul.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/math/rtl/adder_tree.sv
+
+# ltf
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ltf/rtl/ltf.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ltf/rtl/ltf_ccf.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ltf/rtl/ltf_samp.sv
 
 # cordic
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/cordic/rtl/cordic.sv
@@ -138,6 +144,10 @@ set_instance_assignment -name IO_MAXIMUM_TOGGLE_RATE "0 MHz" -to pll_lock_o
 
 # set stf_det to LEDG[1]
 set_location_assignment PIN_E22 -to stf_det_o
+
+# ltf_found / ltf_miss to LEDG[2] / LEDG[3]
+set_location_assignment PIN_E25 -to ltf_found_o
+set_location_assignment PIN_E24 -to ltf_miss_o
 
 # Ethernet: ENET1 RGMII (Marvell Alaska 88E1111, 2.5 V bank)
 

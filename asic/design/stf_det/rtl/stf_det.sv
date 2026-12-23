@@ -17,6 +17,10 @@ module stf_det (
     output wire signed [35:0] acf_im_o,
     output wire               acf_valid_o,
 
+    // LTF stage handshake
+    input wire ltf_found_i,
+    input wire ltf_miss_i,
+
     // STF Detect Flag
     output wire stf_det_o
 );
@@ -87,15 +91,19 @@ module stf_det (
     );
 
 /// STF qualification FSM: needs NUM_STF_HIGH consecutive proposals, then a one-cycle
-/// stf_det_o pulse (starts cfo_coarse_est) and a NUM_STF_TIMEOUT hold-off.
+/// stf_det_o pulse (starts cfo_coarse_est + LTF search). Waits in LTF_WAIT for the LTF stage:
+/// ltf_miss -> re-arm now (false alarm); ltf_found -> NUM_STF_TIMEOUT hold-off, then re-arm.
     stf_fsm #(
         .NUM_STF_HIGH    ( 16  ),   // <= ~57: FOUND + 8 skip + 64 sum must end inside the STF
-        .NUM_STF_TIMEOUT ( 400 )    // covers LTF/SIG/DATA0; long packets need an energy-based exit
+        .NUM_STF_TIMEOUT ( 128 ),   // after ltf_found (~pkt+320): re-arms ~pkt+450, same as the old 400 from FOUND
+        .NUM_LTF_WAIT    ( 512 )    // watchdog; ltf_samp answers within ~300 samples of FOUND
     ) I_stf_fsm (
         .clk_i          ( clk_i        ),
         .rstn_i         ( rstn_i       ),
         .IQ_valid_i     ( IQ_valid_i   ),
         .stf_proposed_i ( stf_proposed ),
+        .ltf_found_i    ( ltf_found_i  ),
+        .ltf_miss_i     ( ltf_miss_i   ),
         .stf_det_o      ( stf_det_o    ),
         .floor_stop_o   ( floor_stop   )
     );

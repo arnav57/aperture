@@ -13,10 +13,16 @@ module iris_core (
     output wire      stf_det_o,
 
     // Derotated (coarse-CFO-corrected) sample stream. Exposed so synthesis keeps the
-    // CFO path and DV can observe it; the LTF/CSI stages will consume it next.
+    // CFO path and DV can observe it; the LTF stage consumes it below.
     output wire signed [15:0] derot_i_o,
     output wire signed [15:0] derot_q_o,
-    output wire               derot_valid_o
+    output wire               derot_valid_o,
+
+    // LTF stage
+    output wire               ltf_found_o,
+    output wire               ltf_miss_o,
+    output wire        [15:0] lts0_end_o,
+    output wire        [15:0] lts1_end_o
 
 );
     // Byte Aligner Outputs
@@ -29,6 +35,9 @@ module iris_core (
     logic signed [35:0] acf_stf_im;
     logic               acf_stf_valid;
     logic               stf_det;
+
+    // ltf outputs (also fed back to stf_det's FSM)
+    logic               ltf_found, ltf_miss;
 
     // cfo_coarse outputs
     logic signed [15:0] i_derot, q_derot;
@@ -56,6 +65,8 @@ module iris_core (
        	.acf_re_o   (acf_stf_re),
         .acf_im_o   (acf_stf_im),
         .acf_valid_o(acf_stf_valid),
+        .ltf_found_i(ltf_found),
+        .ltf_miss_i (ltf_miss),
         .stf_det_o  (stf_det)
     );
 
@@ -75,7 +86,23 @@ module iris_core (
     	.IQ_valid_o (iq_derot_valid)
     );
 
+/// LTF Search (correlates the derotated stream)
+    ltf I_ltf (
+        .clk_i       ( clk_i          ),
+        .rstn_i      ( rstn_i         ),
+        .I_i         ( i_derot        ),
+        .Q_i         ( q_derot        ),
+        .IQ_valid_i  ( iq_derot_valid ),
+        .stf_det_i   ( stf_det        ),
+        .ltf_found_o ( ltf_found      ),
+        .ltf_miss_o  ( ltf_miss       ),
+        .lts0_end_o  ( lts0_end_o     ),
+        .lts1_end_o  ( lts1_end_o     )
+    );
+
     assign stf_det_o     = stf_det;
+    assign ltf_found_o   = ltf_found;
+    assign ltf_miss_o    = ltf_miss;
     assign derot_i_o     = i_derot;
     assign derot_q_o     = q_derot;
     assign derot_valid_o = iq_derot_valid;

@@ -48,7 +48,7 @@ class IrisEnv:
         self.packetizer = Packetizer(int(pk["payload_bytes"]), float(pk["drop_prob"]),
                                      float(pk["odd_prob"]), int(pk["ifg_bytes"]), self.seed)
         self.driver = UdpRgmiiDriver(dut, self.packetizer)
-        self.scoreboard = Scoreboard(cfg.checks)
+        self.scoreboard = Scoreboard(cfg.checks, ltf=self.probes.ltf_found is not None)
         self.coverage = CoverageModel(cfg)
         root = Path(out_dir or os.environ.get("APERTURE_RESULTS_DIR") or (Path.cwd() / "results"))
         self.writer = ResultWriter(root / f"{cfg.name}_seed{self.seed}", cfg.name, self.seed)
@@ -88,6 +88,12 @@ class IrisEnv:
                                                  int(dbg["floor_trace_every"])).start()
         if pr.cfo_valid is not None:
             PulseValueMonitor(pr.cfo_valid, pr.cfo_angle, self.iq_mon, "cfo", self.events).start()
+        if pr.ltf_found is not None:
+            extra = {"lts0_end": pr.lts0_end} if pr.lts0_end is not None else None
+            PulseValueMonitor(pr.ltf_found, pr.lts1_end, self.iq_mon, "ltf_found", self.events,
+                              signed=False, extra=extra).start()
+        if pr.ltf_miss is not None:
+            PulseValueMonitor(pr.ltf_miss, None, self.iq_mon, "ltf_miss", self.events).start()
         self.derot_mon = None
         if pr.derot_valid is not None:
             self.derot_mon = ValidStreamMonitor(pr.derot_valid, pr.derot_i, pr.derot_q, pr.clk_period_ps, "derot").start()
@@ -116,6 +122,9 @@ class IrisEnv:
         lat = [r.metrics["latency_samples"] for r in det]
         cfo = [r.metrics["cfo_err_hz"] for r in det if r.metrics.get("cfo_err_hz") is not None]
         raw_fa = summary.meta.get("raw_false_alarms")
+        ltf = [r for r in results if r.metrics.get("ltf_found") is not None]
+        ltf_ok = [r for r in ltf if r.metrics.get("ltf_found")]
+        lts_err = [r.metrics["lts1_err"] for r in ltf_ok if r.metrics.get("lts1_err") is not None]
         lines = [
             f"packets {summary.n_packets}: PASS {summary.counts['PASS']}, PERF {summary.counts['PERF']}, "
             f"HARD_FAIL {summary.counts['HARD_FAIL']}",
@@ -123,8 +132,13 @@ class IrisEnv:
             + (f", latency samples min/mean/max {min(lat)}/{np.mean(lat):.1f}/{max(lat)}" if lat else ""),
             (f"CFO error RMS {np.sqrt(np.mean(np.square(cfo))) / 1e3:.2f} kHz, worst {max(map(abs, cfo)) / 1e3:.2f} kHz"
              if cfo else "CFO: no estimates"),
+            (f"LTF found {len(ltf_ok)}/{len(ltf)} detected packets"
+             + (f", lts1_end error min/max {min(lts_err)}/{max(lts_err)} samples" if lts_err else "")
+             if ltf else "LTF: no results"),
             f"false alarms {summary.false_alarms} in {summary.noise_seconds * 1e3:.2f} ms of noise"
-            + (f" (raw proposals in noise: {raw_fa})" if raw_fa is not None else ""),
+            + (f" (raw proposals in noise: {raw_fa})" if raw_fa is not None else "")
+            + f"; LTF-confirmed false alarms {summary.meta.get('ltf_false_alarms', 0)}, "
+              f"LTF misses in noise {summary.meta.get('ltf_misses_in_noise', 0)}",
             f"results: {out}",
         ]
         if summary.hard_fail:

@@ -1,4 +1,6 @@
 name: smoke
 runs:
   - {tb: iris, top: iris_top, test: iris_stf_det_test, seeds: [1]}
+  - {tb: ltf, top: ltf_ccf, test: ltf_ccf_test}
+  - {tb: ltf, top: ltf, test: ltf_test}
   - {tb: cordic, top: cordic, test: cordic_base_test}
