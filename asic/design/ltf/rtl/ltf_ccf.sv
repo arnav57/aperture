@@ -1,23 +1,3 @@
-// LTF Cross Correlator
-// Correlates the derotated IQ stream with the known 802.11 L-LTF symbol (64 samples):
-//
-//     c[n]  = sum_{k=0..63} y[n-63+k] * conj(s[k])      s[k] = sign(Re L[k]) + j sign(Im L[k])
-//     E64   = sum_{k=0..63} |y[n-63+k]|^2
-//     metric = |c|^2 / (E64 * Eref),  Eref = sum |s[k]|^2 = 126
-//
-// Full-precision samples, sign-only coefficients: every tap is adds/subtracts (no multipliers).
-// c[n] cannot be a running sum (each sample's coefficient changes as the window slides), so it is
-// two pipelined 64-input adder trees. E64 has equal weights, so it IS a running sum.
-//
-// A clean LTF gives metric ~0.72 at the end of LTS0 and LTS1 (64 samples apart); everything else
-// in a packet stays below ~0.25. above_o flags metric > 0.5, i.e. |c|^2 > 63 * E64.
-//
-// Pipeline (t = cycle IQ_valid_i is high). One output per input sample:
-//   t+1  taps hold y[n]                 t+7  ccf_re/im (adder trees, 6 levels)
-//   t+3  E64 updated (running sum)      t+10 |c|^2 (cmp_abs_sq, 3 cc)
-//   t+11 above_o / mag_sq_o / energy_o / metric_valid_o
-// Every stage is fully pipelined, so samples may arrive on any cycle (even back to back).
-
 `timescale 1ns/1ps
 `default_nettype none
 
@@ -179,7 +159,8 @@ module ltf_ccf (
 /// |c|^2 = ccf_re^2 + ccf_im^2  (3 cc: one extra stage for the 23x23 squares at 150 MHz)
     localparam int MAG_PIPE = 1;
     localparam int MAG_LAT  = 2 + MAG_PIPE;
-    logic [46:0] mag_sq;
+    logic [46:0] mag_sq_d2r, mag_sq_d1r, mag_sq;
+    logic [48:0] mag_sq_sum;
     cmp_abs_sq #(
         .INPUT_WIDTH ( 23       ),
         .EXTRA_PIPE  ( MAG_PIPE )
@@ -191,6 +172,7 @@ module ltf_ccf (
         .Z_o    ( mag_sq   )
     );
 
+
     logic [MAG_LAT-1:0] mag_valid_dNr;
     always_ff @(posedge clk_i, negedge rstn_i) begin
         if (~rstn_i) mag_valid_dNr <= '0;
@@ -201,31 +183,59 @@ module ltf_ccf (
     assign mag_valid     = mag_valid_dNr[MAG_LAT-1];      // t+10
     assign energy_at_mag = energy_dly_r[E_DLY-1];         // E64 for the same window
 
-/// Threshold: metric > 0.5  <=>  |c|^2 > 0.5 * Eref * E64 = 63 * E64   (Eref = 126 for sign coeffs)
-    logic [46:0] thresh;
-    assign thresh = (47'(energy_at_mag) << 6) - 47'(energy_at_mag);
-
-    logic        above_r, metric_valid_r;
-    logic [46:0] mag_sq_r;
-    logic [E_W-1:0] energy_r2;
+/// sum together the last 3 mag_sq samples. This allows us to detect LTF even if the energy is smeared.
     always_ff @(posedge clk_i, negedge rstn_i) begin
-        if (~rstn_i) begin
-            above_r        <= 1'b0;
-            metric_valid_r <= 1'b0;
-            mag_sq_r       <= '0;
-            energy_r2      <= '0;
+        if(~rstn_i) begin
+            mag_sq_d1r     <= 47'd0;
+            mag_sq_d2r     <= 47'd0;
+            mag_sq_sum     <= 49'd0;
         end else begin
-            above_r        <= mag_valid & (mag_sq > thresh);
-            metric_valid_r <= mag_valid;
-            mag_sq_r       <= mag_sq;
-            energy_r2      <= energy_at_mag;
+            if (mag_valid) begin
+                mag_sq_d1r <= mag_sq;
+                mag_sq_d2r <= mag_sq_d1r;
+                mag_sq_sum <= mag_sq + mag_sq_d1r + mag_sq_d2r;
+            end
         end
     end
 
-    assign above_o        = above_r;          // t+11
+    logic           sum_valid_r;
+    logic [46:0]    mag_sq_r;
+    logic [E_W-1:0] energy_r2;
+
+    logic [46:0] thresh;
+    assign thresh = (47'(energy_r2) << 6) - 47'(energy_r2);
+
+    logic           above_r, metric_valid_r;
+    logic [46:0]    mag_sq_r2;
+    logic [E_W-1:0] energy_r3;
+
+    always_ff @(posedge clk_i, negedge rstn_i) begin
+        if (~rstn_i) begin
+            sum_valid_r    <= 1'b0;
+            mag_sq_r       <= '0;
+            energy_r2      <= '0;
+            above_r        <= 1'b0;
+            metric_valid_r <= 1'b0;
+            mag_sq_r2      <= '0;
+            energy_r3      <= '0;
+        end else begin
+            // t+11
+            sum_valid_r    <= mag_valid;
+            mag_sq_r       <= mag_sq;
+            energy_r2      <= energy_at_mag;
+            // t+12
+            above_r        <= sum_valid_r & (mag_sq_sum > thresh);
+            metric_valid_r <= sum_valid_r;
+            mag_sq_r2      <= mag_sq_r;
+            energy_r3      <= energy_r2;
+        end
+    end
+
+    assign above_o        = above_r;          // t+12
     assign metric_valid_o = metric_valid_r;
-    assign mag_sq_o       = mag_sq_r;
-    assign energy_o       = energy_r2;
+    assign mag_sq_o       = mag_sq_r2;        // single-sample |c|^2, not the sum
+    assign energy_o       = energy_r3;
+
 
 endmodule : ltf_ccf
 

@@ -101,6 +101,8 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/math/rtl/adder_tre
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ltf/rtl/ltf.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ltf/rtl/ltf_ccf.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ltf/rtl/ltf_samp.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ltf/rtl/ltf_buf.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ltf/rtl/ltf_avg.sv
 
 # cordic
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/cordic/rtl/cordic.sv

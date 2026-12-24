@@ -5,7 +5,8 @@
 Drives noise + one clean non-HT packet (no CFO, as if already derotated) with random gaps between
 samples (including back-to-back samples), then checks, per input sample:
   - ccf_re/ccf_im, E64, |c|^2 and above_o equal the defining equations
-        c[n] = sum_k y[n-63+k] conj(s[k]),  E64 = sum |y|^2 over the window,  above = |c|^2 > 63 E64
+        c[n] = sum_k y[n-63+k] conj(s[k]),  E64 = sum |y|^2 over the window
+        above[n] = |c[n]|^2 + |c[n-1]|^2 + |c[n-2]|^2 > 63 E64[n]   (3 samples: multipath smears the peak)
   - exactly one ccf_valid_o and one metric_valid_o pulse per input sample (alignment)
   - the metric peaks at the end of LTS0 and LTS1 (packet start + 255 / + 319) and above_o fires there
 """
@@ -45,7 +46,8 @@ def reference(i, q):
         im[k] = SR @ wq - SI @ wi
         e[k] = int(np.sum(wi * wi + wq * wq))
     mag = re * re + im * im
-    return re, im, e, mag, mag > 63 * e
+    mag3 = mag + np.r_[0, mag[:-1]] + np.r_[0, 0, mag[:-2]]   # last 3 valid samples
+    return re, im, e, mag, mag3 > 63 * e
 
 
 @cocotb.test()

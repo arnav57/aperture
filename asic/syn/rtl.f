@@ -16,6 +16,8 @@
 ../design/ltf/rtl/ltf.sv
 ../design/ltf/rtl/ltf_ccf.sv
 ../design/ltf/rtl/ltf_samp.sv
+../design/ltf/rtl/ltf_buf.sv
+../design/ltf/rtl/ltf_avg.sv
 ../design/cordic/rtl/cordic.sv
 ../design/cordic/rtl/cordic_fold.sv
 ../design/cordic/rtl/cordic_prefold.sv

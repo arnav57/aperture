@@ -1,0 +1,7 @@
+cocotb~=2.1          # testbench framework (includes cocotb_tools, used by run.py)
+cocotbext-eth        # RGMII PHY / GMII frames for the UDP driver
+scapy                # builds the Ethernet/IP/UDP packets
+numpy                # packet generator, channel models, checkers
+pyyaml               # scenario and regression YAML files
+pytest               # cocotb assertion rewriting + DVIP unit tests (asic/dv/common/wifi/tests)
+platformdirs>=4      # not used directly: an outdated copy registers a broken pytest plugin that stops cocotb starting

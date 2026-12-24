@@ -53,7 +53,7 @@ module ltf_samp (
 
     logic [CNT_WIDTH-1:0] lts0_end_r, lts1_end_r;
 
-    localparam unsigned LTS_SPILLOVER = 3;
+    localparam unsigned LTS_SPILLOVER = 4;
     localparam unsigned LTS_MIN_DELTA = 63;
     localparam unsigned LTS_MAX_DELTA = 65;
 
