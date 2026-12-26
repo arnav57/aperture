@@ -146,7 +146,8 @@ module cfo_coarse_est (
     cordic #(
     	.NUM_STAGES     ( 14 ),
     	.BAR_ANGLE_WIDTH( 16 ),
-    	.VECTOR_WIDTH   ( 36 )
+    	.VECTOR_WIDTH   ( 36 ),
+    	.INPUT_REG      ( 1'b1 )  // 36-bit prefold needs its own clock
      ) I_cordic_cfo (
     	.clk_i  (clk_i),
     	.rstn_i (rstn_i),

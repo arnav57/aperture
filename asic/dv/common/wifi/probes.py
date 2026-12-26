@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-DP_CLK_PERIOD_PS = 1e6 / 150.0      # 150 MHz datapath clock from the PLL
+DP_CLK_PERIOD_PS = 1e6 / 125.0      # 125 MHz datapath clock from the PLL (iris_pll c2)
 
 
 def _opt(scope, name: str) -> Optional[Any]:
@@ -66,6 +66,9 @@ class IrisProbes:
         fft = _opt(core, "I_fft")
         fft_buf = _opt(fft, "I_fft_buf") if fft is not None else None
         fft_mem = _opt(fft_buf, "mem_r") if fft_buf is not None else None
+        # a renamed signal must not silently switch the LTF index / FFT / CSI checks off
+        if _opt(core, "ltf_found") is not None and _opt(core, "lts1_end") is None:
+            raise AttributeError("iris_core has ltf_found but no lts1_end: update dv/common/wifi/probes.py")
         csi = _opt(core, "I_csi")
         csi_buf = _opt(csi, "I_csi_buf") if csi is not None else None
         csi_mem = _opt(csi_buf, "mem_r") if csi_buf is not None else None
@@ -84,8 +87,8 @@ class IrisProbes:
             floor_debug=floor_debug or None,
             ltf_found=_opt(core, "ltf_found"),
             ltf_miss=_opt(core, "ltf_miss"),
-            lts0_end=_opt(core, "lts0_end_o"),
-            lts1_end=_opt(core, "lts1_end_o"),
+            lts0_end=_opt(core, "lts0_end"),
+            lts1_end=_opt(core, "lts1_end"),
             fft_done=_opt(core, "fft_done") if fft_mem is not None else None,
             fft_mem=fft_mem,
             csi_done=_opt(core, "csi_done") if csi_mem is not None else None,

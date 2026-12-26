@@ -69,13 +69,34 @@ module ltf_ccf (
     end
     endgenerate
 
+    // flop re_tap_terms and im_tap_terms to close timing
+    logic signed [16:0] re_tap_terms_d1r [NUM_DELAY_STAGES];
+    logic signed [16:0] im_tap_terms_d1r [NUM_DELAY_STAGES];
+    always_ff @(posedge clk_i, negedge rstn_i) begin
+        if (~rstn_i) begin
+            // W verilog behaviour!!!
+            for (int i = 0 ; i < NUM_DELAY_STAGES ; i++) begin
+                re_tap_terms_d1r[i] <= '0;
+                im_tap_terms_d1r[i] <= '0;
+            end
+        end else begin
+            re_tap_terms_d1r <= re_tap_terms;
+            im_tap_terms_d1r <= im_tap_terms;
+        end
+    end
+
 /// Adder Trees for summing all the per tap terms, we have 6 stages here
     // The delay line updates on the edge where IQ_valid_i is high, so the new taps (and the
     // combinational tap terms) are ready one cycle later: delay valid by one before the trees.
-    logic terms_valid_r;
+    logic terms_valid_r, terms_valid_d1r;
     always_ff @(posedge clk_i, negedge rstn_i) begin
-        if (~rstn_i) terms_valid_r <= 1'b0;
-        else         terms_valid_r <= IQ_valid_i;
+        if (~rstn_i) begin
+            terms_valid_r   <= 1'b0;
+            terms_valid_d1r <= 1'b0;
+        end else begin
+            terms_valid_r   <= IQ_valid_i;
+            terms_valid_d1r <= terms_valid_r;
+        end
     end
 
     logic ccf_valid_re, ccf_valid_im;   // identical; only one is used
@@ -86,8 +107,8 @@ module ltf_ccf (
     ) I_adder_tree_re (
         .clk_i   ( clk_i         ),
         .rstn_i  ( rstn_i        ),
-        .in_i    ( re_tap_terms  ),
-        .valid_i ( terms_valid_r ),
+        .in_i    ( re_tap_terms_d1r  ),
+        .valid_i ( terms_valid_d1r ),
         .sum_o   ( ccf_re_o      ),
         .valid_o ( ccf_valid_re  )
     );
@@ -98,8 +119,8 @@ module ltf_ccf (
     ) I_adder_tree_im (
         .clk_i   ( clk_i         ),
         .rstn_i  ( rstn_i        ),
-        .in_i    ( im_tap_terms  ),
-        .valid_i ( terms_valid_r ),
+        .in_i    ( im_tap_terms_d1r  ),
+        .valid_i ( terms_valid_d1r ),
         .sum_o   ( ccf_im_o      ),
         .valid_o ( ccf_valid_im  )
     );
@@ -136,8 +157,8 @@ module ltf_ccf (
     // 64 terms of up to 33 bits -> 39 bits. Unsigned is fine: the total never goes negative and
     // any wrap inside (+new - old) cancels modulo 2^39.
     localparam int E_W = 33 + 6;
-    // E64 is current from t+3; delay it to meet each later pipeline stage of the correlation.
-    localparam int E_DLY = 7;           // t+3 -> t+10 (when |c|^2 is valid)
+    // E64 is current from t+3; delay it to meet each later pipeline stage of the correlation. Add an extra 1 due to extra timing flop for re/im tap terms
+    localparam int E_DLY = 8;           // t+3 -> t+10 (when |c|^2 is valid)
 
     logic [1:0]                  IQ_valid_dNr;
     logic [E_W-1:0]              energy_r;

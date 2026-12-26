@@ -20,6 +20,7 @@
 
 module cordic #(
     parameter int NUM_STAGES      = 14,  // How many stages is this CORDIC?
+    parameter bit INPUT_REG       = 1'b0, // 1 = register between prefold/fold and stage 0 (+1 cc latency)
     parameter int BAR_ANGLE_WIDTH = 16, // Width of the BAR table input
     parameter int VECTOR_WIDTH    = 18  // 16 bits data + 2 gain bits for CORDIC gain (~1.64)
 )(
@@ -92,6 +93,37 @@ logic                      [3-1:0] fold_type_out;
     assign z_pipe    = vmode_i ? z_pre : z_folded;
     assign fold_pipe = vmode_i ? NO_FOLD : fold_type_in;
 
+// Optional register: with wide vectors, the prefold negate + stage 0 add are too slow for one clock
+    logic signed [VECTOR_WIDTH-1:0]    x_st0, y_st0;
+    logic signed [BAR_ANGLE_WIDTH-1:0] z_st0;
+    logic                      [3-1:0] fold_st0;
+    logic                              en_st0;
+    generate
+        if (INPUT_REG) begin : g_input_reg
+            always_ff @(posedge clk_i, negedge rstn_i) begin
+                if (~rstn_i) begin
+                    x_st0    <= '0;
+                    y_st0    <= '0;
+                    z_st0    <= '0;
+                    fold_st0 <= '0;
+                    en_st0   <= 1'b0;
+                end else begin
+                    x_st0    <= x_pipe;
+                    y_st0    <= y_pipe;
+                    z_st0    <= z_pipe;
+                    fold_st0 <= fold_pipe;
+                    en_st0   <= en_i;
+                end
+            end
+        end else begin : g_no_input_reg
+            assign x_st0    = x_pipe;
+            assign y_st0    = y_pipe;
+            assign z_st0    = z_pipe;
+            assign fold_st0 = fold_pipe;
+            assign en_st0   = en_i;
+        end
+    endgenerate
+
 // CORDIC Algorithm Stages
     cordic_pipe #(
         .NUM_STAGES ( NUM_STAGES ),
@@ -102,11 +134,11 @@ logic                      [3-1:0] fold_type_out;
         .rstn_i ( rstn_i ),
         .vmode_i ( vmode_i ),
         // inputs
-        .en_i ( en_i ),
-        .x_i ( x_pipe),
-        .y_i ( y_pipe ),
-        .z_i ( z_pipe ),
-        .fold_i ( fold_pipe ),
+        .en_i ( en_st0 ),
+        .x_i ( x_st0 ),
+        .y_i ( y_st0 ),
+        .z_i ( z_st0 ),
+        .fold_i ( fold_st0 ),
         // outputs
         .x_o ( x_no_transform ),
         .y_o ( y_no_transform ),

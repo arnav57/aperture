@@ -12,6 +12,7 @@ module iris_top (
     output wire        stf_det_o,
     output wire        ltf_found_o,
     output wire        ltf_miss_o,
+    output wire        csi_keep_o,    // TEMP: see iris_core
 
     // RGMII Pins
 	output wire        ENET1_GTX_CLK     ,
@@ -90,15 +91,9 @@ module iris_top (
         .enet1_rx_tvalid    ( enet1_rx_tvalid           ),
         .enet1_rx_tlast     ( enet1_rx_tlast            ),
         .stf_det_o          ( stf_det_o                 ),
-        // derotated stream: no board pins yet (observed in sim under I_core)
-        .derot_i_o          (                           ),
-        .derot_q_o          (                           ),
-        .derot_valid_o      (                           ),
-        // LTF result pulses go to LEDs (keeps the LTF logic in synthesis); indices observed in sim
         .ltf_found_o        ( ltf_found_o               ),
         .ltf_miss_o         ( ltf_miss_o                ),
-        .lts0_end_o         (                           ),
-        .lts1_end_o         (                           )
+        .csi_keep_o         ( csi_keep_o                )
     );
 
 endmodule : iris_top

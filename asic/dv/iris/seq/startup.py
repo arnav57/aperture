@@ -9,7 +9,7 @@ async def iris_powerup_seq(dut):
     # create internal clock and reset monitors
     eth_clk_main_mon   = ClockMonitor(dut.eth_clk_main, 8, name="eth_clk_main").start()
     eth_clk_shift_mon  = ClockMonitor(dut.eth_clk_shift, 8, name="eth_clk_shift").start()
-    dp_clk_mon         = ClockMonitor(dut.dp_clk, 6.67, name="dp_clk").start()
+    dp_clk_mon         = ClockMonitor(dut.dp_clk, 8.0, name="dp_clk").start()
     rstn_eth_clk_mon   = ResetMonitor(dut.rstn_eth_clk, active_low=True, name="rstn_eth_clk").start()
     rstn_dp_clk_mon    = ResetMonitor(dut.rstn_dp_clk, active_low=True, name="rstn_dp_clk").start()
 

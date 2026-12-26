@@ -22,18 +22,35 @@ module stf_decision (
     localparam int DECISION_WIDTH = 2 * SHIFTED_WIDTH + 1;
 
     // Pipeline (needed to close 150 MHz with full-width 36x36 squares):
+    //   input regs (1, shared by every path below so not counted in DEC_LAT)
     //   square (1) + SQ_PIPE extra stages + add / threshold (1) + registered compare (1)
     localparam int SQ_PIPE = 2;
-    localparam int DEC_LAT = SQ_PIPE + 3;     // = 5 cc from acf/energy in to acf_above_threshold_r
+    localparam int DEC_LAT = SQ_PIPE + 3;     // = 5 cc from acf_*_r/energy_in_r to acf_above_threshold_r
+
+//// Input registers: energy_r (stf_energy) is an accumulator, so it cannot be packed into the
+//// multiplier's own input registers. Everything below uses these copies, so ACF, energy and
+//// noise floor all move by the same 1 cc.
+    logic signed [35:0] acf_re_r, acf_im_r, energy_in_r;
+    always_ff @(posedge clk_i, negedge rstn_i) begin
+        if (~rstn_i) begin
+            acf_re_r    <= 36'd0;
+            acf_im_r    <= 36'd0;
+            energy_in_r <= 36'd0;
+        end else begin
+            acf_re_r    <= acf_re_i;
+            acf_im_r    <= acf_im_i;
+            energy_in_r <= energy_i;
+        end
+    end
 
 //// scale down acf/energy inputs by ASR by SHIFT bits
     logic signed [SHIFTED_WIDTH-1:0] acf_raw_re_shift;
     logic signed [SHIFTED_WIDTH-1:0] acf_raw_im_shift;
     logic signed [SHIFTED_WIDTH-1:0] energy_shift;
 
-    assign acf_raw_re_shift = (acf_re_i >>> SHIFT);
-    assign acf_raw_im_shift = (acf_im_i >>> SHIFT);
-    assign energy_shift     = (energy_i >>> SHIFT);
+    assign acf_raw_re_shift = (acf_re_r >>> SHIFT);
+    assign acf_raw_im_shift = (acf_im_r >>> SHIFT);
+    assign energy_shift     = (energy_in_r >>> SHIFT);
 
 //// calculate |acf|^2 = Re{acf}^2 + Im{acf}^2
     // 2 + SQ_PIPE cc pipeline latency
@@ -77,7 +94,7 @@ module stf_decision (
     // 10 for 20MSPs, might need to change this if f_s changes
     localparam int ALPHA = 10;
 
-    assign diff = energy_i - floor_r;
+    assign diff = energy_in_r - floor_r;
     always_ff @(posedge clk_i, negedge rstn_i) begin
         if (~rstn_i) begin
             floor_r <= 36'd0;
@@ -91,7 +108,7 @@ module stf_decision (
 //// Decision Metric (Propose if this block thinks the STF is here)
     logic stf_det_r, acf_above_threshold, acf_above_threshold_r, above_energy_floor;
     assign acf_above_threshold = (acf_abs_sq > threshold_r);   // registered below: the 73-bit compare gets its own cycle
-    assign above_energy_floor = (energy_i > floor_r);
+    assign above_energy_floor = (energy_in_r > floor_r);
 
     logic [DEC_LAT-1:0] above_energy_floor_dNr; // latency matched to acf_above_threshold_r (DEC_LAT cc)
 

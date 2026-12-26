@@ -50,15 +50,48 @@ module ltf_avg (
     logic route_to_lts0_buf;
     assign route_to_lts0_buf = ( cnt_r >= 0 && cnt_r <= 63 );
 
+    // Averaging takes 2 cc: (1) read lts0_buf_r into a flop, with rd_data_i, the write index and the
+    // write enable delayed to match, then (2) add, shift and write avg_buf_r.
+    // The last write lands on the same edge that sets done_r.
+    logic               lts0_wr_en;
+    logic               avg_wr_en_d1r;
+    logic [5:0]         avg_wr_idx_d1r;
+    logic signed [31:0] lts0_rd_r;
+    logic signed [31:0] rd_data_d1r;
+    assign lts0_wr_en = (avg_st_r == READ_LTS) && route_to_lts0_buf;
+
     // make averaging readable
     logic signed [16:0] I_sum, Q_sum;
     logic signed [15:0] I_avg, Q_avg;
 
     //// need $signed(.) here because part-select is always unsigned
-    assign I_sum = $signed(lts0_buf_r[cnt_r - 7'd64][31:16]) + $signed(rd_data_i[31:16]);
-    assign Q_sum = $signed(lts0_buf_r[cnt_r - 7'd64][15:0])  + $signed(rd_data_i[15:0]);
+    assign I_sum = $signed(lts0_rd_r[31:16]) + $signed(rd_data_d1r[31:16]);
+    assign Q_sum = $signed(lts0_rd_r[15:0])  + $signed(rd_data_d1r[15:0]);
     assign I_avg = I_sum >>> 1;
     assign Q_avg = Q_sum >>> 1;
+
+    // no reset in here, so both buffers can map to BRAM.
+    // cnt_r[5:0] is the slot in both halves: LTS0 is cnt 0..63, LTS1 is cnt 64..127
+    always_ff @(posedge clk_i) begin
+        if (lts0_wr_en) begin
+            lts0_buf_r[cnt_r[5:0]] <= rd_data_i;
+        end
+        lts0_rd_r      <= lts0_buf_r[cnt_r[5:0]];
+        rd_data_d1r    <= rd_data_i;
+        avg_wr_idx_d1r <= cnt_r[5:0];
+
+        if (avg_wr_en_d1r) begin
+            avg_buf_r[avg_wr_idx_d1r] <= { I_avg, Q_avg };
+        end
+    end
+
+    always_ff @(posedge clk_i, negedge rstn_i) begin
+        if (~rstn_i) begin
+            avg_wr_en_d1r <= 1'b0;
+        end else begin
+            avg_wr_en_d1r <= (avg_st_r == READ_LTS) && ~route_to_lts0_buf;
+        end
+    end
 
     always_ff @(posedge clk_i, negedge rstn_i) begin
         if (~rstn_i) begin
@@ -89,14 +122,6 @@ module ltf_avg (
                         cnt_r     <= cnt_r + 7'd1;
                     end else begin
                         avg_st_r <= DONE;
-                    end
-
-                    // route things to the LTS0 or Averaged Buffer based on cnt_r
-                    if ( route_to_lts0_buf ) begin
-                        lts0_buf_r[cnt_r] <= rd_data_i;
-                    end else begin
-                        // else route to avg buffer
-                        avg_buf_r[cnt_r - 7'd64] <= { I_avg, Q_avg };
                     end
                 end
 

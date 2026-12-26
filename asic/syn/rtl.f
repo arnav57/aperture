@@ -18,6 +18,14 @@
 ../design/ltf/rtl/ltf_samp.sv
 ../design/ltf/rtl/ltf_buf.sv
 ../design/ltf/rtl/ltf_avg.sv
+../design/fft/rtl/fft.sv
+../design/fft/rtl/fft_ctrl.sv
+../design/fft/rtl/fft_address.sv
+../design/fft/rtl/fft_buf.sv
+../design/fft/rtl/fft_butterfly.sv
+../design/csi/rtl/csi.sv
+../design/csi/rtl/csi_ctrl.sv
+../design/csi/rtl/csi_buf.sv
 ../design/cordic/rtl/cordic.sv
 ../design/cordic/rtl/cordic_fold.sv
 ../design/cordic/rtl/cordic_prefold.sv

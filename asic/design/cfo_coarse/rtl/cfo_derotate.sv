@@ -75,26 +75,50 @@ module cfo_derotate (
     	.z_o    (  ) // unused
     );
 
+/// Register the CORDIC output (its last step, undoing the fold, is combinational) so the
+/// gain multiply starts from a flop
+    logic signed [VECTOR_WIDTH-1:0] I_cordic_r, Q_cordic_r;
+    logic                           IQ_cordic_valid_r;
+    always_ff @(posedge clk_i, negedge rstn_i) begin
+        if (~rstn_i) begin
+            I_cordic_r        <= 'd0;
+            Q_cordic_r        <= 'd0;
+            IQ_cordic_valid_r <= 1'b0;
+        end else begin
+            I_cordic_r        <= I_cordic;
+            Q_cordic_r        <= Q_cordic;
+            IQ_cordic_valid_r <= IQ_cordic_valid;
+        end
+    end
+
 /// CORDIC Gain compenstation. CORDIC gain is a fixed amount, we can remove it here
     localparam int CORDIC_GAIN  = 39797; // =  round(65536 / 1.646), 1.646 is trhe cordic gain
     localparam int NUM_SHIFT    = PHASE_FRAC_BITS + 16;
     localparam int MUL_WIDTH    = VECTOR_WIDTH + 18;
 
-    logic signed [MUL_WIDTH-1:0] gain, round, I_mul, Q_mul;
+    // 2 cc: multiply (I_mul_r), then round + shift (I_o)
+    logic signed [MUL_WIDTH-1:0] gain, round, I_mul_r, Q_mul_r, I_rnd, Q_rnd;
+    logic                        IQ_mul_valid_r;
     assign gain  = MUL_WIDTH'(CORDIC_GAIN);
-    assign round = MUL_WIDTH'(1) <<< (NUM_SHIFT + 1);
-    assign I_mul = MUL_WIDTH'(I_cordic) * gain + round;
-    assign Q_mul = MUL_WIDTH'(Q_cordic) * gain + round;
+    assign round = MUL_WIDTH'(1) <<< (NUM_SHIFT - 1);
+    assign I_rnd = I_mul_r + round;
+    assign Q_rnd = Q_mul_r + round;
 
     always_ff @(posedge clk_i, negedge rstn_i) begin
         if (~rstn_i) begin
-            I_o        <= 'd0;
-            Q_o        <= 'd0;
-            IQ_valid_o <= 1'd0;
+            I_mul_r        <= 'd0;
+            Q_mul_r        <= 'd0;
+            IQ_mul_valid_r <= 1'b0;
+            I_o            <= 'd0;
+            Q_o            <= 'd0;
+            IQ_valid_o     <= 1'd0;
         end else begin
-            I_o        <= I_mul >>> NUM_SHIFT;
-            Q_o        <= Q_mul >>> NUM_SHIFT;
-            IQ_valid_o <= IQ_cordic_valid;
+            I_mul_r        <= MUL_WIDTH'(I_cordic_r) * gain;
+            Q_mul_r        <= MUL_WIDTH'(Q_cordic_r) * gain;
+            IQ_mul_valid_r <= IQ_cordic_valid_r;
+            I_o            <= I_rnd >>> NUM_SHIFT;
+            Q_o            <= Q_rnd >>> NUM_SHIFT;
+            IQ_valid_o     <= IQ_mul_valid_r;
         end
     end
 

@@ -104,6 +104,18 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ltf/rtl/ltf_samp.s
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ltf/rtl/ltf_buf.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/ltf/rtl/ltf_avg.sv
 
+# fft
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/fft/rtl/fft.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/fft/rtl/fft_ctrl.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/fft/rtl/fft_address.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/fft/rtl/fft_buf.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/fft/rtl/fft_butterfly.sv
+
+# csi
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/csi/rtl/csi.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/csi/rtl/csi_ctrl.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/csi/rtl/csi_buf.sv
+
 # cordic
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/cordic/rtl/cordic.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/cordic/rtl/cordic_fold.sv
@@ -151,6 +163,9 @@ set_location_assignment PIN_E22 -to stf_det_o
 set_location_assignment PIN_E25 -to ltf_found_o
 set_location_assignment PIN_E24 -to ltf_miss_o
 
+# TEMP: csi_keep to LEDG[4], delete with the port once the UDP sender is in
+set_location_assignment PIN_H21 -to csi_keep_o
+
 # Ethernet: ENET1 RGMII (Marvell Alaska 88E1111, 2.5 V bank)
 
 set_location_assignment PIN_C23 -to ENET1_GTX_CLK
@@ -172,6 +187,8 @@ set_global_assignment -name SDC_FILE iris_top.sdc
 
 set_global_assignment -name OPTIMIZATION_MODE "AGGRESSIVE PERFORMANCE"
 set_global_assignment -name SEED 2
+
+
 
 
 
