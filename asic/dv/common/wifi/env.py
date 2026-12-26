@@ -15,7 +15,7 @@ from .coverage import CoverageModel
 from .delivery import Packetizer
 from .drivers import UdpRgmiiDriver
 from .events import DutEvent
-from .monitors import EdgeEventMonitor, FftResultMonitor, PulseValueMonitor, SampledTraceMonitor, ValidStreamMonitor
+from .monitors import CsiResultMonitor, EdgeEventMonitor, FftResultMonitor, PulseValueMonitor, SampledTraceMonitor, ValidStreamMonitor
 from .probes import IrisProbes
 from .results import ResultWriter
 from .scenario import Scenario, ScenarioConfig
@@ -49,7 +49,8 @@ class IrisEnv:
                                      float(pk["odd_prob"]), int(pk["ifg_bytes"]), self.seed)
         self.driver = UdpRgmiiDriver(dut, self.packetizer)
         self.scoreboard = Scoreboard(cfg.checks, ltf=self.probes.ltf_found is not None,
-                                     fft=self.probes.fft_done is not None)
+                                     fft=self.probes.fft_done is not None,
+                                     csi=self.probes.csi_done is not None)
         self.coverage = CoverageModel(cfg)
         root = Path(out_dir or os.environ.get("APERTURE_RESULTS_DIR") or (Path.cwd() / "results"))
         self.writer = ResultWriter(root / f"{cfg.name}_seed{self.seed}", cfg.name, self.seed)
@@ -97,6 +98,8 @@ class IrisEnv:
             PulseValueMonitor(pr.ltf_miss, None, self.iq_mon, "ltf_miss", self.events).start()
         if pr.fft_done is not None:
             FftResultMonitor(pr.fft_done, pr.fft_mem, self.iq_mon, self.events).start()
+        if pr.csi_done is not None:
+            CsiResultMonitor(pr.csi_done, pr.csi_mem, self.iq_mon, self.events).start()
         self.derot_mon = None
         if pr.derot_valid is not None:
             self.derot_mon = ValidStreamMonitor(pr.derot_valid, pr.derot_i, pr.derot_q, pr.clk_period_ps, "derot").start()
@@ -136,6 +139,8 @@ class IrisEnv:
         fft = [r for r in results if r.metrics.get("fft_done_pulses") is not None]
         fft_ok = [r for r in fft if r.metrics["fft_done_pulses"] == 1 and not any(f.startswith("fft_") for f in r.hard_fail)]
         fft_err = [r.metrics["fft_err_max_lsb"] for r in fft_ok if r.metrics.get("fft_err_max_lsb") is not None]
+        hw = [r for r in results if r.metrics.get("csi_done_pulses") is not None]
+        hw_ok = [r for r in hw if r.metrics["csi_done_pulses"] == 1 and not any(f.startswith("csi_") for f in r.hard_fail)]
         q = [(r.metrics["csi_snr_db"], r.metrics["csi_limit_db"]) for r in fft_ok if r.metrics.get("csi_snr_db") is not None]
         lines = [
             f"packets {summary.n_packets}: PASS {summary.counts['PASS']}, PERF {summary.counts['PERF']}, "
@@ -149,6 +154,7 @@ class IrisEnv:
              if ltf else "LTF: no results"),
             (f"FFT correct {len(fft_ok)}/{len(fft)} packets with an LTF"
              + (f", worst bin error {max(fft_err):.1f} LSB" if fft_err else "") if fft else "FFT: no results"),
+            (f"csi_buf correct {len(hw_ok)}/{len(hw)} packets with an FFT" if hw else "csi_buf: no results"),
             (f"CSI vs true channel: SNR min/mean/max {min(a for a, _ in q):.1f}/{np.mean([a for a, _ in q]):.1f}/"
              f"{max(a for a, _ in q):.1f} dB, on average {np.mean([b - a for a, b in q]):.1f} dB below the noise limit"
              if q else "CSI: no estimates"),

@@ -5,4 +5,5 @@ runs:
   - {tb: ltf, top: ltf, test: ltf_test}
   - {tb: fft, top: fft_butterfly, test: fft_butterfly_test}
   - {tb: fft, top: fft, test: fft_test}
+  - {tb: csi, top: csi, test: csi_test}
   - {tb: cordic, top: cordic, test: cordic_base_test}

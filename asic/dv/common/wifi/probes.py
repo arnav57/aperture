@@ -41,6 +41,8 @@ class IrisProbes:
     lts1_end: Optional[Any] = None     # 16-bit sample index of the LTS1 peak (valid with ltf_found)
     fft_done: Optional[Any] = None     # fft: transform finished (1-cycle pulse)
     fft_mem: Optional[Any] = None      # fft_buf memory: bin k at address k once fft_done has pulsed
+    csi_done: Optional[Any] = None     # csi: channel estimate stored (1-cycle pulse)
+    csi_mem: Optional[Any] = None      # csi_buf memory: subcarriers -26..-1, +1..+26 in slots 0..51
     clk_period_ps: float = DP_CLK_PERIOD_PS
 
     @classmethod
@@ -64,6 +66,9 @@ class IrisProbes:
         fft = _opt(core, "I_fft")
         fft_buf = _opt(fft, "I_fft_buf") if fft is not None else None
         fft_mem = _opt(fft_buf, "mem_r") if fft_buf is not None else None
+        csi = _opt(core, "I_csi")
+        csi_buf = _opt(csi, "I_csi_buf") if csi is not None else None
+        csi_mem = _opt(csi_buf, "mem_r") if csi_buf is not None else None
         return cls(
             refclk=dut.refclk_i, rstn=dut.rstn_i, pll_lock=dut.pll_lock_o,
             clk=core.clk_i, iq_valid=core.iq_valid, i=core.i, q=core.q,
@@ -83,4 +88,6 @@ class IrisProbes:
             lts1_end=_opt(core, "lts1_end_o"),
             fft_done=_opt(core, "fft_done") if fft_mem is not None else None,
             fft_mem=fft_mem,
+            csi_done=_opt(core, "csi_done") if csi_mem is not None else None,
+            csi_mem=csi_mem,
         )

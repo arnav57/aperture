@@ -205,6 +205,30 @@ class FftResultMonitor(_Task):
                                         self.counter.cycle_now(), debug={"bins": bins}))
 
 
+class CsiResultMonitor(_Task):
+    """On every csi_done pulse, reads the 52 slots out of csi_buf. DutEvent.debug["slots"] = 52 complex
+    values ({INT32 I, INT32 Q}), or None if any bit was X/Z."""
+
+    def __init__(self, done, mem, counter: ValidStreamMonitor, events: List[DutEvent]):
+        self.done, self.mem, self.counter, self.events = done, mem, counter, events
+
+    @staticmethod
+    def _unpack(word: int) -> complex:
+        i, q = word >> 32, word & 0xFFFFFFFF
+        return complex(i - (1 << 32) if i >> 31 else i, q - (1 << 32) if q >> 31 else q)
+
+    async def _run(self):
+        while True:
+            await RisingEdge(self.done)
+            await ReadOnly()
+            try:
+                slots = np.array([self._unpack(int(self.mem[n].value)) for n in range(52)])
+            except (ValueError, TypeError):
+                slots = None
+            self.events.append(DutEvent("csi_done", "pulse", self.counter.count - 1,
+                                        self.counter.cycle_now(), debug={"slots": slots}))
+
+
 class SampledTraceMonitor(_Task):
     """Every `every`-th aligner sample, record {name: value} (e.g. energy_i vs floor_r)."""
 

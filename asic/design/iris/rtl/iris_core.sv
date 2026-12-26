@@ -53,6 +53,11 @@ module iris_core (
     logic [5:0]  fft_rd_addr;
     logic [35:0] fft_rd_data;
 
+    // CSI outputs to TX ctrl
+    logic        csi_done;
+    logic [5:0]  csi_rd_addr;
+    logic [63:0] csi_rd_data;
+
 /// Byte Aligner
     iris_byte_align I_byte_align (
         .clk_i              ( clk_i             ),
@@ -127,6 +132,20 @@ module iris_core (
     	.bin_rd_data_o (fft_rd_data)
     );
 
+/// CSI block (turn FFT output into actual CSI data)
+    csi I_csi (
+    	.clk_i        (clk_i),
+    	.rstn_i       (rstn_i),
+    	.fft_done_i   (fft_done),
+    	.fft_rd_addr_o(fft_rd_addr),
+    	.fft_rd_data_i(fft_rd_data),
+    	.csi_done_o   (csi_done),
+    	.csi_rd_addr_i(csi_rd_addr),
+    	.csi_rd_data_o(csi_rd_data)
+    );
+    assign csi_rd_addr = '0; // temp
+
+/// Top level assignments
     assign stf_det_o     = stf_det;
     assign ltf_found_o   = ltf_found;
     assign ltf_miss_o    = ltf_miss;

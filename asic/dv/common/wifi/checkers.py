@@ -52,7 +52,7 @@ class PacketContext:
     iq_derot: Optional[np.ndarray] = None       # derotator output, shape (M, 2)
     sample_cycles: Optional[np.ndarray] = None  # dp_clk cycle of each aligner sample
     next_stf_start: Optional[int] = None
-    fft_of: Optional[Dict[int, List[DutEvent]]] = None   # ltf_found cycle -> fft_done events it caused
+    after_ltf: Optional[Dict[int, List[DutEvent]]] = None   # ltf_found cycle -> fft_done / csi_done it caused
 
     def of(self, source: str, kind: Optional[str] = None) -> List[DutEvent]:
         evs = self.events.get(source, [])
@@ -311,12 +311,12 @@ class LtfChecker(Checker):
                 self.flag(res, t, "lts_gap", hard=True)     # ltf_samp only pairs peaks 63..65 apart
 
 
-def pair_fft_results(events: List[DutEvent]) -> Dict[int, List[DutEvent]]:
-    """Each fft_done belongs to the last ltf_found before it (it lands ~180 samples later, which can
-    already be inside the next packet)."""
+def pair_results(events: List[DutEvent]) -> Dict[int, List[DutEvent]]:
+    """Each fft_done / csi_done belongs to the last ltf_found before it (they land 180-300 samples later,
+    which can already be inside the next packet)."""
     out: Dict[int, List[DutEvent]] = {}
     current: Optional[int] = None
-    for e in sorted((e for e in events if e.source in ("ltf_found", "fft_done")), key=lambda e: e.cycle):
+    for e in sorted((e for e in events if e.source in ("ltf_found", "fft_done", "csi_done")), key=lambda e: e.cycle):
         if e.source == "ltf_found":
             current = e.cycle
             out[current] = []
@@ -327,15 +327,7 @@ def pair_fft_results(events: List[DutEvent]) -> Dict[int, List[DutEvent]]:
 
 class FftChecker(Checker):
     """After every ltf_found: one fft_done, and 64 bins equal to numpy's FFT of the averaged LTS taken
-    from the derotator output (functional, any SNR -> hard). Then the channel estimate bin * L[k] is
-    compared with the channel the generator applied (depends on SNR -> metric + perf flag).
-
-    csi_snr_db      power of the true channel / power of the estimate's error, over the 52 subcarriers
-    csi_limit_db    the same for a perfect receiver: only the packet's noise, averaged over two LTS
-                    (snr_db + 3.9 dB). Luck of the noise moves single packets by 1-2 dB either way.
-    One common complex gain is fitted out (level and phase are arbitrary) and the known window position
-    is taken out (it is only a phase slope across subcarriers).
-    """
+    from the derotator output (functional, any SNR -> hard)."""
     name = "fft"
 
     def check(self, ctx, res):
@@ -344,7 +336,7 @@ class FftChecker(Checker):
             return
         rise = m["rise_sample"]
         found = next(e for e in ctx.of("ltf_found", "pulse") if e.sample >= rise)
-        done = (ctx.fft_of or {}).get(found.cycle, [])
+        done = [e for e in (ctx.after_ltf or {}).get(found.cycle, []) if e.source == "fft_done"]
         m["fft_done_pulses"] = len(done)
         if len(done) != 1:
             self.flag(res, t, "no_fft_done" if not done else "multiple_fft_done", hard=True)
@@ -367,13 +359,59 @@ class FftChecker(Checker):
         if err.max() > 6 + 2e-4 * np.abs(exp).max():
             m["fft_bad_bins"] = int(np.sum(err > 6 + 2e-4 * np.abs(exp).max()))
             res.hard_fail.append("fft_mismatch")
-            return
 
-        if t.H is None:
+
+class CsiChecker(Checker):
+    """After every fft_done: one csi_done, and csi_buf slot n equal to bin[k] * L[k] exactly, for
+    k = -26..-1, +1..+26 (moving and negating integers has no rounding -> hard). Then those slots are
+    compared with the channel the generator applied (depends on SNR -> metric + perf flag).
+
+    csi_snr_db      power of the true channel / power of the estimate's error, over the 52 subcarriers
+    csi_limit_db    the same for a perfect receiver: only the packet's noise, averaged over two LTS
+                    (snr_db + 3.9 dB). Luck of the noise moves single packets by 1-2 dB either way.
+    One common complex gain is fitted out (level and phase are arbitrary) and the known window position
+    is taken out (it is only a phase slope across subcarriers).
+
+    hw=False: the DUT has no csi stage, so the slots are worked out here from the FFT bins.
+    """
+    name = "csi"
+
+    def __init__(self, checks: Dict[str, Any], hw: bool = True):
+        super().__init__(checks)
+        self.hw = hw
+
+    def check(self, ctx, res):
+        t, m = ctx.truth, res.metrics
+        if m.get("fft_done_pulses") != 1 or any(f.startswith("fft_") for f in res.hard_fail):
             return
+        found = next(e for e in ctx.of("ltf_found", "pulse") if e.sample >= m["rise_sample"])
+        after = (ctx.after_ltf or {}).get(found.cycle, [])
+        fft = next(e for e in after if e.source == "fft_done")
         k = USED_K
+        slots = fft.debug["bins"][k % 64] * _LTF_SEQ[k + 26].real
+        if self.hw:
+            done = [e for e in after if e.source == "csi_done"]
+            m["csi_done_pulses"] = len(done)
+            if len(done) != 1:
+                self.flag(res, t, "no_csi_done" if not done else "multiple_csi_done", hard=True)
+                return
+            m["csi_latency_cycles"] = done[0].cycle - found.cycle
+            got = (done[0].debug or {}).get("slots")
+            if got is None:
+                res.hard_fail.append("csi_unknown_bits")
+                return
+            wrong = np.flatnonzero(got != slots)
+            if wrong.size:
+                m["csi_wrong_slots"] = wrong.tolist()
+                res.hard_fail.append("csi_mismatch")
+                return
+            slots = got
+
+        if t.H is None or m.get("lts1_end") is None:
+            return
+        a = m["lts1_end"] - 127 - int(self.checks.get("lts_pushback", 5))
         shift = a - (t.stf_start + 192)                    # window start relative to the true LTS0 start
-        est = bins[k % 64] * _LTF_SEQ[k + 26].real * np.exp(-2j * np.pi * k * shift / 64)
+        est = slots * np.exp(-2j * np.pi * k * shift / 64)
         true = np.array([complex(*h) for h in t.H])
         p_true = float(np.sum(np.abs(true) ** 2))
         g = np.sum(np.conj(true) * est) / p_true

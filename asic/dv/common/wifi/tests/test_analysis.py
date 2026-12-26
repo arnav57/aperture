@@ -5,6 +5,7 @@ import pytest
 from dv.common.wifi.coverage import CoverageModel
 from dv.common.wifi.delivery import DeliveryLog, Packetizer
 from dv.common.wifi.events import DutEvent
+from dv.common.wifi.phy import _LTF_SEQ
 from dv.common.wifi.results import ResultWriter
 from dv.common.wifi.scenario import Range, Scenario, ScenarioConfig
 from dv.common.wifi.scoreboard import Scoreboard
@@ -268,7 +269,8 @@ def test_ltf_false_alarm_stats_in_noise():
 
 
 # ------------------------------------------------------------------ FFT + channel estimate
-def fft_run(channel="C", snr=30, seed=5, tweak=None, drop_done=False, extra_done=False):
+def fft_run(channel="C", snr=30, seed=5, tweak=None, drop_done=False, extra_done=False,
+            csi_tweak=None, drop_csi=False):
     """Ideal DUT up to the FFT: perfect derotation, LTF found at LTS1's end, exact FFT / 16 of the average."""
     cfg = ScenarioConfig(packets=4, snr_db=Range(snr, snr), cfo_hz=Range(-80e3, 80e3), channels=[channel],
                          gap_samples=Range(1000, 1000))
@@ -291,8 +293,13 @@ def fft_run(channel="C", snr=30, seed=5, tweak=None, drop_done=False, extra_done
         ev.append(DutEvent("ltf_found", "pulse", lts1 + 6, c, lts1 % 65536, debug={"lts0_end": (lts1 - 64) % 65536}))
         for i in range(0 if drop_done else 2 if extra_done else 1):
             ev.append(DutEvent("fft_done", "pulse", lts1 + 190, c + 1350 + i, debug={"bins": bins}))
+        if not drop_csi:
+            k = np.array([k for k in range(-26, 27) if k])
+            slots = bins[k % 64] * _LTF_SEQ[k + 26].real
+            ev.append(DutEvent("csi_done", "pulse", lts1 + 200, c + 1404,
+                               debug={"slots": csi_tweak(slots) if csi_tweak else slots}))
     log = DeliveryLog(s.n_samples)
-    return Scoreboard(cfg.checks, ltf=True, fft=True).finalize(s, log, ev, log.expected_dut_iq(s.iq), derot)[0]
+    return Scoreboard(cfg.checks, ltf=True, fft=True, csi=True).finalize(s, log, ev, log.expected_dut_iq(s.iq), derot)[0]
 
 
 def test_fft_ideal_estimate_reaches_the_noise_limit():
@@ -314,3 +321,10 @@ def test_fft_wrong_bins_are_hard():
 def test_fft_done_count():
     assert all("no_fft_done" in r.hard_fail for r in fft_run(drop_done=True))
     assert all("multiple_fft_done" in r.hard_fail for r in fft_run(extra_done=True))
+
+
+def test_csi_buf_must_match_the_bins_exactly():
+    one_sign = np.r_[-1, np.ones(51)]
+    for tweak in (lambda s: np.roll(s, 1), lambda s: s * one_sign, np.conj, lambda s: s + np.r_[1, np.zeros(51)]):
+        assert all("csi_mismatch" in r.hard_fail for r in fft_run(csi_tweak=tweak))
+    assert all("no_csi_done" in r.hard_fail for r in fft_run(drop_csi=True))
