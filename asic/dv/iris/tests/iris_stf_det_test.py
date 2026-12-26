@@ -3,6 +3,7 @@
 iris_stf_det_test   smoke scenario (30 dB, flat channel, |CFO| <= 96 kHz): every packet is
                     detected before the deadline, the CFO estimate is within target, no false
                     alarms, no hard failures, and the LTF is found at stf_start + 319 for every packet.
+                    Every FFT matches numpy and the channel estimate is at least 28 dB clean.
 iris_cfo_sign_test  +/-50 kHz packets: cfo_angle_o has the same sign and scale as the truth.
 """
 import os
@@ -35,6 +36,11 @@ async def iris_stf_det_test(dut):
         bad_idx = [(r.pkt_id, r.metrics.get("lts1_err")) for r in results if "ltf_index" in r.perf]
         assert not no_ltf, f"LTF not found for packets: {no_ltf}"
         assert not bad_idx, f"lts1_end off (pkt, samples from stf_start+319): {bad_idx}"
+    # FFT + channel estimate (a wrong FFT is already a hard failure above)
+    if env.probes.fft_done is not None:
+        csi = {r.pkt_id: r.metrics.get("csi_snr_db") for r in results}
+        poor = {k: v for k, v in csi.items() if v is None or v < 28.0}      # 30 dB packets: ~34 dB is the limit
+        assert not poor, f"channel estimate missing or under 28 dB (pkt: dB): {poor}"
 
 
 @cocotb.test()

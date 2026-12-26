@@ -84,6 +84,8 @@ DEFAULT_CHECKS = {
     "ltf_result_window": 400,      # samples after the stf_det rise to look for ltf_found / ltf_miss
     "lts1_early_tol": 1,           # lts1_end may be this many samples before stf_start + 319
     "lts1_late_tol": 2,            # ... and this many after it, plus the channel span (multipath)
+    "lts_pushback": 5,             # last averaged sample = lts1_end - this (LTF_PUSHBACK in ltf_avg)
+    "csi_margin_db": 4.0,          # CSI may be this much worse than the noise alone allows before it is flagged
 }
 
 DEFAULT_DEBUG = {

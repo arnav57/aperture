@@ -265,3 +265,52 @@ def test_ltf_false_alarm_stats_in_noise():
     assert summary.false_alarms == 2
     assert summary.meta["ltf_misses_in_noise"] == 1
     assert summary.meta["ltf_false_alarms"] == 1
+
+
+# ------------------------------------------------------------------ FFT + channel estimate
+def fft_run(channel="C", snr=30, seed=5, tweak=None, drop_done=False, extra_done=False):
+    """Ideal DUT up to the FFT: perfect derotation, LTF found at LTS1's end, exact FFT / 16 of the average."""
+    cfg = ScenarioConfig(packets=4, snr_db=Range(snr, snr), cfo_hz=Range(-80e3, 80e3), channels=[channel],
+                         gap_samples=Range(1000, 1000))
+    s = Scenario(cfg, seed).build()
+    n = np.arange(s.n_samples)
+    z = s.iq[:, 0] + 1j * s.iq[:, 1]
+    for t in s.truths:
+        seg = slice(t.start, t.end + t.channel_span)
+        z[seg] = z[seg] * np.exp(-2j * np.pi * t.cfo_hz * (n[seg] - t.start) / FS)
+    derot = np.stack([np.round(z.real), np.round(z.imag)], axis=1).astype(np.int64)
+    ev = good_events(s)
+    for t in s.truths:
+        lts1 = t.stf_start + 319
+        a = lts1 - 127 - cfg.checks["lts_pushback"]
+        avg = (derot[a:a + 64] + derot[a + 64:a + 128]) >> 1
+        bins = np.fft.fft(avg[:, 0] + 1j * avg[:, 1]) / 16
+        if tweak:
+            bins = tweak(bins)
+        c = 10 * lts1
+        ev.append(DutEvent("ltf_found", "pulse", lts1 + 6, c, lts1 % 65536, debug={"lts0_end": (lts1 - 64) % 65536}))
+        for i in range(0 if drop_done else 2 if extra_done else 1):
+            ev.append(DutEvent("fft_done", "pulse", lts1 + 190, c + 1350 + i, debug={"bins": bins}))
+    log = DeliveryLog(s.n_samples)
+    return Scoreboard(cfg.checks, ltf=True, fft=True).finalize(s, log, ev, log.expected_dut_iq(s.iq), derot)[0]
+
+
+def test_fft_ideal_estimate_reaches_the_noise_limit():
+    for ch in "ACE":
+        for snr in (10, 30):
+            for r in fft_run(ch, snr):
+                m = r.metrics
+                assert not r.hard_fail and "csi_quality" not in r.perf, (ch, snr, r.hard_fail, r.perf, m)
+                assert abs(m["csi_snr_db"] - m["csi_limit_db"]) < 3.0, (ch, snr, m["csi_snr_db"], m["csi_limit_db"])
+                assert r.csi["est"].shape == (52,)
+
+
+def test_fft_wrong_bins_are_hard():
+    swap = [int(f"{i:06b}"[::-1], 2) for i in range(64)]
+    for tweak in (lambda b: b[swap], np.conj, lambda b: b * 2, lambda b: np.roll(b, 1)):
+        assert all("fft_mismatch" in r.hard_fail for r in fft_run(tweak=tweak))
+
+
+def test_fft_done_count():
+    assert all("no_fft_done" in r.hard_fail for r in fft_run(drop_done=True))
+    assert all("multiple_fft_done" in r.hard_fail for r in fft_run(extra_done=True))

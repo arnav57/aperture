@@ -15,7 +15,7 @@ from .coverage import CoverageModel
 from .delivery import Packetizer
 from .drivers import UdpRgmiiDriver
 from .events import DutEvent
-from .monitors import EdgeEventMonitor, PulseValueMonitor, SampledTraceMonitor, ValidStreamMonitor
+from .monitors import EdgeEventMonitor, FftResultMonitor, PulseValueMonitor, SampledTraceMonitor, ValidStreamMonitor
 from .probes import IrisProbes
 from .results import ResultWriter
 from .scenario import Scenario, ScenarioConfig
@@ -48,7 +48,8 @@ class IrisEnv:
         self.packetizer = Packetizer(int(pk["payload_bytes"]), float(pk["drop_prob"]),
                                      float(pk["odd_prob"]), int(pk["ifg_bytes"]), self.seed)
         self.driver = UdpRgmiiDriver(dut, self.packetizer)
-        self.scoreboard = Scoreboard(cfg.checks, ltf=self.probes.ltf_found is not None)
+        self.scoreboard = Scoreboard(cfg.checks, ltf=self.probes.ltf_found is not None,
+                                     fft=self.probes.fft_done is not None)
         self.coverage = CoverageModel(cfg)
         root = Path(out_dir or os.environ.get("APERTURE_RESULTS_DIR") or (Path.cwd() / "results"))
         self.writer = ResultWriter(root / f"{cfg.name}_seed{self.seed}", cfg.name, self.seed)
@@ -94,6 +95,8 @@ class IrisEnv:
                               signed=False, extra=extra).start()
         if pr.ltf_miss is not None:
             PulseValueMonitor(pr.ltf_miss, None, self.iq_mon, "ltf_miss", self.events).start()
+        if pr.fft_done is not None:
+            FftResultMonitor(pr.fft_done, pr.fft_mem, self.iq_mon, self.events).start()
         self.derot_mon = None
         if pr.derot_valid is not None:
             self.derot_mon = ValidStreamMonitor(pr.derot_valid, pr.derot_i, pr.derot_q, pr.clk_period_ps, "derot").start()
@@ -109,6 +112,11 @@ class IrisEnv:
         out = self.writer.write(results, summary, self.coverage)
         if self.floor_mon is not None and self.floor_mon.rows:
             self.writer.write_trace("floor_trace.csv", self.floor_mon.rows)
+        csi = [r for r in results if r.csi is not None]
+        if csi:                        # estimate vs truth per packet, for plotting
+            np.savez(out / "csi.npz", pkt_id=[r.pkt_id for r in csi], est=[r.csi["est"] for r in csi],
+                     true=[r.csi["true"] for r in csi], snr_db=[r.params["snr_db"] for r in csi],
+                     csi_snr_db=[r.metrics["csi_snr_db"] for r in csi])
         dumped = 0
         for r in results:
             if (r.hard_fail or r.perf) and dumped < self.max_failure_dumps:
@@ -125,6 +133,10 @@ class IrisEnv:
         ltf = [r for r in results if r.metrics.get("ltf_found") is not None]
         ltf_ok = [r for r in ltf if r.metrics.get("ltf_found")]
         lts_err = [r.metrics["lts1_err"] for r in ltf_ok if r.metrics.get("lts1_err") is not None]
+        fft = [r for r in results if r.metrics.get("fft_done_pulses") is not None]
+        fft_ok = [r for r in fft if r.metrics["fft_done_pulses"] == 1 and not any(f.startswith("fft_") for f in r.hard_fail)]
+        fft_err = [r.metrics["fft_err_max_lsb"] for r in fft_ok if r.metrics.get("fft_err_max_lsb") is not None]
+        q = [(r.metrics["csi_snr_db"], r.metrics["csi_limit_db"]) for r in fft_ok if r.metrics.get("csi_snr_db") is not None]
         lines = [
             f"packets {summary.n_packets}: PASS {summary.counts['PASS']}, PERF {summary.counts['PERF']}, "
             f"HARD_FAIL {summary.counts['HARD_FAIL']}",
@@ -135,6 +147,11 @@ class IrisEnv:
             (f"LTF found {len(ltf_ok)}/{len(ltf)} detected packets"
              + (f", lts1_end error min/max {min(lts_err)}/{max(lts_err)} samples" if lts_err else "")
              if ltf else "LTF: no results"),
+            (f"FFT correct {len(fft_ok)}/{len(fft)} packets with an LTF"
+             + (f", worst bin error {max(fft_err):.1f} LSB" if fft_err else "") if fft else "FFT: no results"),
+            (f"CSI vs true channel: SNR min/mean/max {min(a for a, _ in q):.1f}/{np.mean([a for a, _ in q]):.1f}/"
+             f"{max(a for a, _ in q):.1f} dB, on average {np.mean([b - a for a, b in q]):.1f} dB below the noise limit"
+             if q else "CSI: no estimates"),
             f"false alarms {summary.false_alarms} in {summary.noise_seconds * 1e3:.2f} ms of noise"
             + (f" (raw proposals in noise: {raw_fa})" if raw_fa is not None else "")
             + f"; LTF-confirmed false alarms {summary.meta.get('ltf_false_alarms', 0)}, "

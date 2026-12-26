@@ -181,6 +181,30 @@ class PulseValueMonitor(_Task):
                                         self.counter.cycle_now(), self._val(), debug=dbg))
 
 
+class FftResultMonitor(_Task):
+    """On every fft_done pulse, reads the 64 bins straight out of fft_buf (no simulated time used).
+    DutEvent.debug["bins"] = 64 complex values, or None if any bit was X/Z."""
+
+    def __init__(self, done, mem, counter: ValidStreamMonitor, events: List[DutEvent]):
+        self.done, self.mem, self.counter, self.events = done, mem, counter, events
+
+    @staticmethod
+    def _unpack(word: int) -> complex:
+        i, q = word >> 18, word & 0x3FFFF            # {INT18 I, INT18 Q}
+        return complex(i - (1 << 18) if i >> 17 else i, q - (1 << 18) if q >> 17 else q)
+
+    async def _run(self):
+        while True:
+            await RisingEdge(self.done)
+            await ReadOnly()
+            try:
+                bins = np.array([self._unpack(int(self.mem[k].value)) for k in range(64)])
+            except (ValueError, TypeError):
+                bins = None
+            self.events.append(DutEvent("fft_done", "pulse", self.counter.count - 1,
+                                        self.counter.cycle_now(), debug={"bins": bins}))
+
+
 class SampledTraceMonitor(_Task):
     """Every `every`-th aligner sample, record {name: value} (e.g. energy_i vs floor_r)."""
 

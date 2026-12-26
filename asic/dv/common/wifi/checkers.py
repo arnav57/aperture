@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from .events import DutEvent
+from .phy import _LTF_SEQ, USED_K
 from .truth import FS, PacketTruth, bar16_to_hz, wrap16
 
 
@@ -28,6 +29,7 @@ class PacketResult:
     metrics: Dict[str, Any] = field(default_factory=dict)
     hard_fail: List[str] = field(default_factory=list)
     perf: List[str] = field(default_factory=list)
+    csi: Optional[Dict[str, Any]] = None        # {"est", "true"}: 52 complex each, k = -26..26 w/o 0
 
     @property
     def status(self) -> str:
@@ -50,6 +52,7 @@ class PacketContext:
     iq_derot: Optional[np.ndarray] = None       # derotator output, shape (M, 2)
     sample_cycles: Optional[np.ndarray] = None  # dp_clk cycle of each aligner sample
     next_stf_start: Optional[int] = None
+    fft_of: Optional[Dict[int, List[DutEvent]]] = None   # ltf_found cycle -> fft_done events it caused
 
     def of(self, source: str, kind: Optional[str] = None) -> List[DutEvent]:
         evs = self.events.get(source, [])
@@ -306,6 +309,80 @@ class LtfChecker(Checker):
             m["lts_gap"] = lts1 - lts0
             if not 63 <= m["lts_gap"] <= 65:
                 self.flag(res, t, "lts_gap", hard=True)     # ltf_samp only pairs peaks 63..65 apart
+
+
+def pair_fft_results(events: List[DutEvent]) -> Dict[int, List[DutEvent]]:
+    """Each fft_done belongs to the last ltf_found before it (it lands ~180 samples later, which can
+    already be inside the next packet)."""
+    out: Dict[int, List[DutEvent]] = {}
+    current: Optional[int] = None
+    for e in sorted((e for e in events if e.source in ("ltf_found", "fft_done")), key=lambda e: e.cycle):
+        if e.source == "ltf_found":
+            current = e.cycle
+            out[current] = []
+        elif current is not None:
+            out[current].append(e)
+    return out
+
+
+class FftChecker(Checker):
+    """After every ltf_found: one fft_done, and 64 bins equal to numpy's FFT of the averaged LTS taken
+    from the derotator output (functional, any SNR -> hard). Then the channel estimate bin * L[k] is
+    compared with the channel the generator applied (depends on SNR -> metric + perf flag).
+
+    csi_snr_db      power of the true channel / power of the estimate's error, over the 52 subcarriers
+    csi_limit_db    the same for a perfect receiver: only the packet's noise, averaged over two LTS
+                    (snr_db + 3.9 dB). Luck of the noise moves single packets by 1-2 dB either way.
+    One common complex gain is fitted out (level and phase are arbitrary) and the known window position
+    is taken out (it is only a phase slope across subcarriers).
+    """
+    name = "fft"
+
+    def check(self, ctx, res):
+        t, m = ctx.truth, res.metrics
+        if not m.get("ltf_found") or m.get("lts1_end") is None:
+            return
+        rise = m["rise_sample"]
+        found = next(e for e in ctx.of("ltf_found", "pulse") if e.sample >= rise)
+        done = (ctx.fft_of or {}).get(found.cycle, [])
+        m["fft_done_pulses"] = len(done)
+        if len(done) != 1:
+            self.flag(res, t, "no_fft_done" if not done else "multiple_fft_done", hard=True)
+            return
+        m["fft_latency_cycles"] = done[0].cycle - found.cycle
+        m["fft_done_sample"] = done[0].sample
+        bins = (done[0].debug or {}).get("bins")
+        if bins is None:
+            res.hard_fail.append("fft_unknown_bits")
+            return
+
+        a = m["lts1_end"] - 127 - int(self.checks.get("lts_pushback", 5))
+        if ctx.iq_derot is None or a < 0 or a + 128 > len(ctx.iq_derot):
+            return
+        w = ctx.iq_derot[a:a + 128].astype(np.int64)
+        avg = (w[:64] + w[64:]) >> 1
+        exp = np.fft.fft(avg[:, 0] + 1j * avg[:, 1]) / 16
+        err = np.abs(bins - exp)
+        m["fft_err_max_lsb"] = float(err.max())
+        if err.max() > 6 + 2e-4 * np.abs(exp).max():
+            m["fft_bad_bins"] = int(np.sum(err > 6 + 2e-4 * np.abs(exp).max()))
+            res.hard_fail.append("fft_mismatch")
+            return
+
+        if t.H is None:
+            return
+        k = USED_K
+        shift = a - (t.stf_start + 192)                    # window start relative to the true LTS0 start
+        est = bins[k % 64] * _LTF_SEQ[k + 26].real * np.exp(-2j * np.pi * k * shift / 64)
+        true = np.array([complex(*h) for h in t.H])
+        p_true = float(np.sum(np.abs(true) ** 2))
+        g = np.sum(np.conj(true) * est) / p_true
+        e = est / g - true if g != 0 else np.full(est.shape, np.inf)
+        m["csi_snr_db"] = float(10 * np.log10(p_true / max(float(np.sum(np.abs(e) ** 2)), 1e-12)))
+        m["csi_limit_db"] = float(t.snr_db + 10 * np.log10(2 * 64 / 52))   # snr_db is after the channel
+        res.csi = {"est": est / g if g != 0 else est, "true": true}
+        if m["csi_snr_db"] < m["csi_limit_db"] - float(self.checks.get("csi_margin_db", 4.0)):
+            res.perf.append("csi_quality")
 
 
 def byte_align_check(iq_in: np.ndarray, expected: np.ndarray) -> Tuple[List[str], np.ndarray]:

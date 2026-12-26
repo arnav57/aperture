@@ -6,8 +6,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .checkers import (CfoChecker, Checker, DerotChecker, EventMatcher, LtfChecker, PacketContext,
-                       PacketResult, StfDetChecker, byte_align_check)
+from .checkers import (CfoChecker, Checker, DerotChecker, EventMatcher, FftChecker, LtfChecker, PacketContext,
+                       PacketResult, StfDetChecker, byte_align_check, pair_fft_results)
 from .delivery import DeliveryLog
 from .events import DutEvent
 from .truth import FS
@@ -41,11 +41,13 @@ class RunSummary:
 
 
 class Scoreboard:
-    def __init__(self, checks: Dict[str, Any], checkers: Optional[List[Checker]] = None, ltf: bool = False):
-        """ltf: the DUT has the LTF stage (env sets it when the ltf probes exist)."""
+    def __init__(self, checks: Dict[str, Any], checkers: Optional[List[Checker]] = None, ltf: bool = False,
+                 fft: bool = False):
+        """ltf / fft: the DUT has that stage (env sets them when the probes exist)."""
         self.checks = checks
         self.checkers = checkers or ([StfDetChecker(checks), CfoChecker(checks), DerotChecker(checks)]
-                                     + ([LtfChecker(checks)] if ltf else []))
+                                     + ([LtfChecker(checks)] if ltf else [])
+                                     + ([FftChecker(checks)] if ltf and fft else []))
 
     def finalize(self, stream, log: DeliveryLog, events: List[DutEvent],
                  iq_in: np.ndarray, iq_derot: Optional[np.ndarray] = None,
@@ -58,12 +60,13 @@ class Scoreboard:
         matcher = EventMatcher(truths, int(self.checks.get("packet_guard_post", 200)))
         per, noise = matcher.assign(events)
 
+        fft_of = pair_fft_results(events)
         results: List[PacketResult] = []
         for i, (t, p) in enumerate(zip(truths, stream.params)):
             res = PacketResult(pkt_id=t.pkt_id, seed=t.seed, params=p.to_dict(), truth=t.to_dict())
             nxt = truths[i + 1].stf_start if i + 1 < len(truths) else None
             ctx = PacketContext(truth=t, events=per[i], iq_in=iq_in, iq_derot=iq_derot,
-                                sample_cycles=sample_cycles, next_stf_start=nxt)
+                                sample_cycles=sample_cycles, next_stf_start=nxt, fft_of=fft_of)
             if bad.size and np.any((bad >= t.start) & (bad < t.end)):
                 res.hard_fail.append("iq_mismatch")
             if t.damaged:

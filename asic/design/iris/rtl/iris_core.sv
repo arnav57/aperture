@@ -43,6 +43,16 @@ module iris_core (
     logic signed [15:0] i_derot, q_derot;
     logic               iq_derot_valid;
 
+    // ltf outputs to fft
+    logic [5:0]  lts_rd_ptr;
+    logic [31:0] lts_rd_data;
+    logic        lts_rd_ready;
+
+    // fft outputs to CSI
+    logic        fft_done;
+    logic [5:0]  fft_rd_addr;
+    logic [35:0] fft_rd_data;
+
 /// Byte Aligner
     iris_byte_align I_byte_align (
         .clk_i              ( clk_i             ),
@@ -97,7 +107,24 @@ module iris_core (
         .ltf_found_o ( ltf_found      ),
         .ltf_miss_o  ( ltf_miss       ),
         .lts0_end_o  ( lts0_end_o     ),
-        .lts1_end_o  ( lts1_end_o     )
+        .lts1_end_o  ( lts1_end_o     ),
+        // to fft
+        .lts_rd_ptr_i   ( lts_rd_ptr   ),
+        .lts_rd_data_o  ( lts_rd_data  ),
+        .lts_rd_ready_o ( lts_rd_ready )
+    );
+
+/// FFT (like literally an FFT)
+    fft I_fft (
+    	.clk_i         (clk_i),
+    	.rstn_i        (rstn_i),
+    	.ltf_averaged_i(lts_rd_ready),
+    	.lts_rd_ptr_o  (lts_rd_ptr),
+    	.lts_rd_data_i (lts_rd_data),
+        // to CSI + Send Block
+    	.fft_done_o    (fft_done),
+    	.bin_rd_addr_i (fft_rd_addr),
+    	.bin_rd_data_o (fft_rd_data)
     );
 
     assign stf_det_o     = stf_det;
