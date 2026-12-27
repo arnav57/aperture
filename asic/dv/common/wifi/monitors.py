@@ -13,6 +13,7 @@ import numpy as np
 import cocotb
 from cocotb.triggers import Edge, ReadOnly, RisingEdge
 
+from .csi_udp import ArpFrame, UdpFrame, parse_frame
 from .events import DutEvent
 
 try:
@@ -227,6 +228,34 @@ class CsiResultMonitor(_Task):
                 slots = None
             self.events.append(DutEvent("csi_done", "pulse", self.counter.count - 1,
                                         self.counter.cycle_now(), debug={"slots": slots}))
+
+
+class NetMonitor(_Task):
+    """Everything the FPGA sends out of its Ethernet pins, sorted into .udp / .arp / .other (raw bytes).
+    sink: cocotbext-eth RgmiiSink. Frames with a bad FCS go to .bad. on_arp: coroutine function called with every ArpFrame."""
+
+    def __init__(self, sink, counter: ValidStreamMonitor, on_arp=None):
+        self.sink, self.counter, self.on_arp = sink, counter, on_arp
+        self.udp: List[UdpFrame] = []
+        self.arp: List[ArpFrame] = []
+        self.other: List[bytes] = []
+        self.bad: List[bytes] = []
+
+    async def _run(self):
+        while True:
+            frame = await self.sink.recv()
+            data = bytes(frame.get_payload())
+            if not frame.check_fcs():
+                self.bad.append(data)
+                continue
+            f = parse_frame(data)
+            if f is None:
+                self.other.append(data)
+                continue
+            f.cycle = self.counter.cycle_now()
+            (self.udp if isinstance(f, UdpFrame) else self.arp).append(f)
+            if self.on_arp is not None and isinstance(f, ArpFrame):
+                cocotb.start_soon(self.on_arp(f))
 
 
 class SampledTraceMonitor(_Task):

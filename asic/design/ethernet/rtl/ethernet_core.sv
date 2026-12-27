@@ -2,7 +2,22 @@
 `timescale 1ns/1ps
 `default_nettype none
 
-module ethernet_core (
+module ethernet_core #(
+	// This port's own address. Every instance needs a different MAC and IP
+	parameter logic [47:0] LOCAL_MAC    = 48'h02_00_00_00_00_00,
+	parameter logic [31:0] LOCAL_IP     = {8'd192, 8'd168, 8'd1, 8'd128},
+
+	// Only UDP packets sent to LOCAL_IP:RX_PORT are passed on, everything else is dropped
+	parameter logic [15:0] RX_PORT      = 16'd6000,
+
+	// Where transmitted packets go
+	//   1 = back to whoever sent the last accepted packet         (same cable back)
+	//   0 = always to TX_DEST_IP:TX_DEST_PORT, from TX_SRC_PORT   (different cable back)
+	parameter bit          TX_REPLY     = 1'b1,
+	parameter logic [31:0] TX_DEST_IP   = {8'd192, 8'd168, 8'd1, 8'd100},
+	parameter logic [15:0] TX_DEST_PORT = 16'd5001,
+	parameter logic [15:0] TX_SRC_PORT  = 16'd5001
+) (
 	input  wire        clk_125_i         ,
 	input  wire        clk_125_90_i      ,
 	input  wire        rstn_clk_125_i    ,
@@ -14,6 +29,10 @@ module ethernet_core (
 	// AXI-S interfaces to MAC
 	axis_if.master     udp_rx_stream     , // Data from MAC to us
 	axis_if.slave      udp_tx_stream     , // Data from us to MAC
+
+	// UDP TX header handshake: once per packet, before its payload
+	input  wire        udp_tx_hdr_valid  ,
+	output wire        udp_tx_hdr_ready  ,
 
 	// RGMII Pins
 	output wire        enet1_gtx_clk     ,
@@ -48,7 +67,6 @@ wire        rx_eth_payload_tlast;
 wire        rx_eth_payload_tuser;
 
 wire        udp_hdr_valid;
-wire        udp_hdr_ready;
 wire [31:0] udp_ip_source_ip;
 wire [31:0] udp_ip_dest_ip;
 wire [15:0] udp_source_port;
@@ -142,6 +160,46 @@ eth_axis_tx eth_tx_inst (
         .m_axis_tkeep  () // ignore
 );
 
+// RX filter: the UDP stack passes on every packet it hears, including PC broadcasts (mDNS, SSDP...).
+// udp_hdr_valid pulses once per packet, at least 1 cc before its first payload byte.
+wire         rx_payload_tvalid;
+wire         rx_for_us;
+logic        rx_accept_r;
+logic [31:0] reply_ip_r;
+logic [15:0] reply_port_r;
+assign rx_for_us = (udp_ip_dest_ip == LOCAL_IP) && (udp_dest_port == RX_PORT);
+
+always_ff @(posedge compute_clk_i, negedge rstn_compute_clk_i) begin
+    if (~rstn_compute_clk_i) begin
+        rx_accept_r  <= 1'b0;
+        reply_ip_r   <= 32'd0;
+        reply_port_r <= 16'd0;
+    end else begin
+        if (udp_hdr_valid) begin
+            rx_accept_r <= rx_for_us;
+            if (rx_for_us) begin
+                reply_ip_r   <= udp_ip_source_ip;
+                reply_port_r <= udp_source_port;
+            end
+        end
+    end
+end
+
+// dropped packets still have to drain, so ignore the user's tready for those
+wire rx_payload_tready;
+assign udp_rx_stream.tvalid = rx_payload_tvalid & rx_accept_r;
+assign rx_payload_tready    = udp_rx_stream.tready | ~rx_accept_r;
+
+// TX addressing: reply to the last accepted sender, or a fixed destination
+wire [31:0] tx_ip_source_ip;
+wire [31:0] tx_ip_dest_ip;
+wire [15:0] tx_source_port;
+wire [15:0] tx_dest_port;
+assign tx_ip_source_ip = LOCAL_IP;
+assign tx_ip_dest_ip   = TX_REPLY ? reply_ip_r   : TX_DEST_IP;
+assign tx_source_port  = TX_REPLY ? RX_PORT      : TX_SRC_PORT;
+assign tx_dest_port    = TX_REPLY ? reply_port_r : TX_DEST_PORT;
+
 ///////// UDP STACK
 udp_complete udp_inst (
     .clk(compute_clk_i),
@@ -187,19 +245,19 @@ udp_complete udp_inst (
     .m_udp_length(udp_length),
     
     .m_udp_payload_axis_tdata(udp_rx_stream.tdata),
-    .m_udp_payload_axis_tvalid(udp_rx_stream.tvalid),
-    .m_udp_payload_axis_tready(udp_rx_stream.tready),
+    .m_udp_payload_axis_tvalid(rx_payload_tvalid),
+    .m_udp_payload_axis_tready(rx_payload_tready),
     .m_udp_payload_axis_tlast(udp_rx_stream.tlast),
     .m_udp_payload_axis_tuser(udp_rx_stream.tuser),
 
-    .s_udp_hdr_valid(1'b0), // never transmit anything
-    .s_udp_hdr_ready(udp_hdr_ready),
-    .s_udp_ip_source_ip(udp_ip_dest_ip), 
-    .s_udp_ip_dest_ip(udp_ip_source_ip), 
-    .s_udp_source_port(udp_dest_port),  
-    .s_udp_dest_port(udp_source_port), 
-    .s_udp_length(udp_length),
-    .s_udp_checksum(16'd0),            
+    .s_udp_hdr_valid(udp_tx_hdr_valid),
+    .s_udp_hdr_ready(udp_tx_hdr_ready),
+    .s_udp_ip_source_ip(tx_ip_source_ip),
+    .s_udp_ip_dest_ip(tx_ip_dest_ip),
+    .s_udp_source_port(tx_source_port),
+    .s_udp_dest_port(tx_dest_port),
+    .s_udp_length(16'd0),   // ignored: the checksum generator counts bytes up to tlast
+    .s_udp_checksum(16'd0), // ignored: generated
     .s_udp_ip_dscp(6'd0),
     .s_udp_ip_ecn(2'd0),
     .s_udp_ip_ttl(8'd64),
@@ -211,9 +269,9 @@ udp_complete udp_inst (
     .s_udp_payload_axis_tuser(udp_tx_stream.tuser),
 
     // Config
-    .local_mac(48'h02_00_00_00_00_00),
-    .local_ip({8'd192, 8'd168, 8'd1, 8'd128}), // The FPGA's IP: 192.168.1.128
-    .gateway_ip({8'd192, 8'd168, 8'd1, 8'd1}),
+    .local_mac(LOCAL_MAC),
+    .local_ip(LOCAL_IP),
+    .gateway_ip({LOCAL_IP[31:8], 8'd1}), // x.x.x.1, unused on a direct cable
     .subnet_mask({8'd255, 8'd255, 8'd255, 8'd0}),
     .clear_arp_cache(1'b0)
 );

@@ -12,7 +12,6 @@ module iris_top (
     output wire        stf_det_o,
     output wire        ltf_found_o,
     output wire        ltf_miss_o,
-    output wire        csi_keep_o,    // TEMP: see iris_core
 
     // RGMII Pins
 	output wire        ENET1_GTX_CLK     ,
@@ -54,6 +53,11 @@ module iris_top (
     logic [7:0] enet1_rx_tdata;
     logic       enet1_rx_tvalid, enet1_rx_tlast;
 
+    // tx_ctrl -> ethernet
+    logic       tx_hdr_valid, tx_hdr_ready;
+    logic [7:0] tx_tdata;
+    logic       tx_tvalid, tx_tready, tx_tlast;
+
     assign ENET1_RST_N = 1'b1;
     ethernet I_enet_1 (
         // Clocks and Resets
@@ -69,11 +73,13 @@ module iris_top (
         .udp_rx_tlast       ( enet1_rx_tlast        ),
         .udp_rx_tuser       ( /* FLOATING */        ),
         // AXI-S i/f to Ethernet 1 MAC
-        .udp_tx_tdata       ( 8'd0       ),
-        .udp_tx_tvalid      ( 1'b0       ),
-        .udp_tx_tready      ( /* FLOATING */ ),
-        .udp_tx_tlast       ( 1'b0       ),
-        .udp_tx_tuser       ( 1'b0       ),
+        .udp_tx_hdr_valid   ( tx_hdr_valid          ),
+        .udp_tx_hdr_ready   ( tx_hdr_ready          ),
+        .udp_tx_tdata       ( tx_tdata              ),
+        .udp_tx_tvalid      ( tx_tvalid             ),
+        .udp_tx_tready      ( tx_tready             ),
+        .udp_tx_tlast       ( tx_tlast              ),
+        .udp_tx_tuser       ( 1'b0                  ),
         // Top Level ENET1 Pins
         .ENET1_GTX_CLK      ( ENET1_GTX_CLK         ),
         .ENET1_TX_EN        ( ENET1_TX_EN           ),
@@ -84,6 +90,11 @@ module iris_top (
     );
 
 /// Iris Core
+    logic               fft_done, csi_done, tx_busy;
+    logic signed [15:0] cfo_angle;
+    logic        [5:0]  csi_rd_addr;
+    logic        [63:0] csi_rd_data;
+
     iris_core I_core (
         .clk_i              ( dp_clk_fr                 ),
         .rstn_i             ( rstn_dp_clk               ),
@@ -93,7 +104,32 @@ module iris_top (
         .stf_det_o          ( stf_det_o                 ),
         .ltf_found_o        ( ltf_found_o               ),
         .ltf_miss_o         ( ltf_miss_o                ),
-        .csi_keep_o         ( csi_keep_o                )
+        .fft_done_o         ( fft_done                  ),
+        .csi_done_o         ( csi_done                  ),
+        .cfo_angle_o        ( cfo_angle                 ),
+        .csi_rd_addr_i      ( csi_rd_addr               ),
+        .csi_rd_data_o      ( csi_rd_data               ),
+        .tx_busy_i          ( tx_busy                   )
+    );
+
+/// CSI Sender
+    tx_ctrl I_tx_ctrl (
+        .clk_i              ( dp_clk_fr                 ),
+        .rstn_i             ( rstn_dp_clk               ),
+        // from iris_core
+        .fft_done_i         ( fft_done                  ),
+        .csi_done_i         ( csi_done                  ),
+        .cfo_angle_i        ( cfo_angle                 ),
+        .csi_rd_addr_o      ( csi_rd_addr               ),
+        .csi_rd_data_i      ( csi_rd_data               ),
+        .busy_o             ( tx_busy                   ),
+        // to ethernet
+        .hdr_valid_o        ( tx_hdr_valid              ),
+        .hdr_ready_i        ( tx_hdr_ready              ),
+        .tready_i           ( tx_tready                 ),
+        .tdata_o            ( tx_tdata                  ),
+        .tvalid_o           ( tx_tvalid                 ),
+        .tlast_o            ( tx_tlast                  )
     );
 
 endmodule : iris_top

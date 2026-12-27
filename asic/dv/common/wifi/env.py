@@ -12,10 +12,12 @@ from cocotb.triggers import Timer
 
 from .checkers import PacketResult
 from .coverage import CoverageModel
+from .csi_udp import check_csi_packets
 from .delivery import Packetizer
 from .drivers import UdpRgmiiDriver
 from .events import DutEvent
-from .monitors import CsiResultMonitor, EdgeEventMonitor, FftResultMonitor, PulseValueMonitor, SampledTraceMonitor, ValidStreamMonitor
+from .monitors import (CsiResultMonitor, EdgeEventMonitor, FftResultMonitor, NetMonitor, PulseValueMonitor, SampledTraceMonitor,
+                       ValidStreamMonitor)
 from .probes import IrisProbes
 from .results import ResultWriter
 from .scenario import Scenario, ScenarioConfig
@@ -37,8 +39,15 @@ def load_scenario(name_or_path: str) -> ScenarioConfig:
 
 class IrisEnv:
     def __init__(self, dut, cfg: ScenarioConfig, seed: int, out_dir: Optional[os.PathLike] = None,
-                 max_failure_dumps: int = 20):
+                 max_failure_dumps: int = 20, stray_every: int = 0, pc_arp_first: bool = True):
+        """stray_every = N: slip one UDP packet that is not for the FPGA in after every N IQ payloads.
+        pc_arp_first: the PC asks for the FPGA's MAC before sending (the FPGA learns the PC's MAC from that). False: it does
+        not, so the FPGA has to ask by itself before its first CSI packet (as after an FPGA reset with the PC still running)."""
+        self.pc_arp_first = pc_arp_first
         self.dut = dut
+        self.stray_every = stray_every
+        self.has_tx = hasattr(dut, "I_tx_ctrl")        # CSI sender: check the packets it puts on the wire
+        self.udp_stats = None
         self.cfg = cfg
         self.seed = int(seed)
         self.log = logging.getLogger("cocotb.iris.env")
@@ -104,13 +113,35 @@ class IrisEnv:
         if pr.derot_valid is not None:
             self.derot_mon = ValidStreamMonitor(pr.derot_valid, pr.derot_i, pr.derot_q, pr.clk_period_ps, "derot").start()
 
-        log = await self.driver.send(stream)
+        self.net_mon = NetMonitor(self.driver.phy.tx, self.iq_mon, on_arp=self.driver.answer_arp).start()
+        if self.has_tx and self.pc_arp_first:
+            await self.driver.arp_handshake(self.net_mon)
+
+        log = await self.driver.send(stream, stray_every=self.stray_every, seed=self.seed)
         await self._drain(log.delivered_samples, log.payloads_sent)
+        if self.has_tx:                # let the last CSI packet leave
+            for _ in range(40):
+                if len(self.net_mon.udp) >= sum(e.source == "csi_done" for e in self.events):
+                    break
+                await Timer(1, "us")
 
         results, summary = self.scoreboard.finalize(
             stream, log, self.events, self.iq_mon.iq(),
             iq_derot=self.derot_mon.iq() if self.derot_mon else None,
             sample_cycles=self.iq_mon.cycles(), scenario=self.cfg.name, seed=self.seed)
+        if self.has_tx:
+            d, net = self.driver, self.net_mon
+            fails, self.udp_stats = check_csi_packets(net.udp, self.events, dict(
+                dst_mac=d.SRC_MAC, src_mac=d.DST_MAC, src_ip=d.DST_IP, dst_ip=d.SRC_IP, sport=d.DPORT, dport=d.SPORT))
+            asked = [a.tpa for a in net.arp if a.oper == 1]
+            if asked and self.pc_arp_first:
+                fails.append(f"csi_udp: the FPGA asked for the MAC of {sorted(set(asked))}, but the PC had already introduced itself")
+            if not asked and not self.pc_arp_first and self.udp_stats["sent"]:
+                fails.append("csi_udp: the FPGA never asked for the PC's MAC address, so where did it send the packets?")
+            if net.bad or net.other:
+                fails.append(f"csi_udp: {len(net.bad)} frames with a bad FCS and {len(net.other)} unknown frames from the FPGA")
+            summary.hard_fail.extend(fails)
+            summary.meta["csi_udp"] = {**self.udp_stats, "strays_sent": self.driver.strays_sent}
         self.coverage.sample(stream.params, noise_dbfs=stream.meta["noise_dbfs"], log=log, truths=stream.truths)
         out = self.writer.write(results, summary, self.coverage)
         if self.floor_mon is not None and self.floor_mon.rows:
@@ -164,6 +195,11 @@ class IrisEnv:
               f"LTF misses in noise {summary.meta.get('ltf_misses_in_noise', 0)}",
             f"results: {out}",
         ]
+        if self.udp_stats:
+            s = self.udp_stats
+            lines.insert(-1, f"CSI packets on the wire: {s['correct']}/{s['sent']} correct"
+                         + (f", last byte at most {s['max_delay_cycles']} clocks after csi_done" if s["max_delay_cycles"] is not None else "")
+                         + f"; {self.driver.strays_sent} stray UDP packets sent for the FPGA to ignore")
         if summary.hard_fail:
             lines.append("stream hard failures: " + "; ".join(summary.hard_fail))
         for tag, fa_list in (("false alarm", summary.meta.get("false_alarms_detail", [])),

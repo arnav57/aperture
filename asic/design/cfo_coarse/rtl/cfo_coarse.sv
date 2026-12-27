@@ -19,7 +19,10 @@ module cfo_coarse(
     // derotated samples out
     output wire signed [15:0] I_o,
     output wire signed [15:0] Q_o,
-    output wire               IQ_valid_o
+    output wire               IQ_valid_o,
+
+    // latest estimate (BAR16), holds until the next packet's
+    output wire signed [15:0] cfo_angle_o
 );
 
     logic signed [15:0] cfo_angle;
@@ -48,6 +51,8 @@ module cfo_coarse(
     	.Q_o        (Q_o),
     	.IQ_valid_o (IQ_valid_o)
     );
+
+    assign cfo_angle_o = cfo_angle;
 
 endmodule : cfo_coarse
 

@@ -16,9 +16,13 @@ module iris_core (
     output wire               ltf_found_o,
     output wire               ltf_miss_o,
 
-    // TEMP: parity of csi_buf, only so synthesis keeps the FFT/CSI logic until the UDP sender reads it
-    output wire               csi_keep_o
-
+    // To tx_ctrl (CSI sender)
+    output wire               fft_done_o,       // counts every packet, even ones skipped by tx_busy_i
+    output wire               csi_done_o,       // csi_buf is full, start sending
+    output wire signed [15:0] cfo_angle_o,
+    input  wire        [5:0]  csi_rd_addr_i,    // slot 0..51, data 1 cc later
+    output wire        [63:0] csi_rd_data_o,    // { INT32 I, INT32 Q }
+    input  wire               tx_busy_i         // sender is reading csi_buf: don't overwrite it
 );
     // Byte Aligner Outputs
     logic signed [15:0] i;
@@ -50,8 +54,6 @@ module iris_core (
 
     // CSI outputs to TX ctrl
     logic        csi_done;
-    logic [5:0]  csi_rd_addr;
-    logic [63:0] csi_rd_data;
 
 /// Byte Aligner
     iris_byte_align I_byte_align (
@@ -93,7 +95,8 @@ module iris_core (
     	.acf_valid_i(acf_stf_valid),
     	.I_o        (i_derot),
     	.Q_o        (q_derot),
-    	.IQ_valid_o (iq_derot_valid)
+    	.IQ_valid_o (iq_derot_valid),
+    	.cfo_angle_o(cfo_angle_o)
     );
 
 /// LTF Search (correlates the derotated stream)
@@ -132,33 +135,20 @@ module iris_core (
     csi I_csi (
     	.clk_i        (clk_i),
     	.rstn_i       (rstn_i),
-    	.fft_done_i   (fft_done),
+    	.fft_done_i   (fft_done & ~tx_busy_i),
     	.fft_rd_addr_o(fft_rd_addr),
     	.fft_rd_data_i(fft_rd_data),
     	.csi_done_o   (csi_done),
-    	.csi_rd_addr_i(csi_rd_addr),
-    	.csi_rd_data_o(csi_rd_data)
+    	.csi_rd_addr_i(csi_rd_addr_i),
+    	.csi_rd_data_o(csi_rd_data_o)
     );
-
-// TEMP: sweep csi_buf's 52 slots and fold them into one bit. Delete with csi_keep_o once the sender is in.
-    logic [5:0] keep_addr_r;
-    logic       keep_r;
-    always_ff @(posedge clk_i, negedge rstn_i) begin
-        if (~rstn_i) begin
-            keep_addr_r <= 6'd0;
-            keep_r      <= 1'b0;
-        end else begin
-            keep_addr_r <= (keep_addr_r == 6'd51) ? 6'd0 : keep_addr_r + 6'd1;
-            keep_r      <= ^csi_rd_data;
-        end
-    end
-    assign csi_rd_addr = keep_addr_r;
-    assign csi_keep_o  = keep_r;
 
 /// Top level assignments
     assign stf_det_o     = stf_det;
     assign ltf_found_o   = ltf_found;
     assign ltf_miss_o    = ltf_miss;
+    assign fft_done_o    = fft_done;
+    assign csi_done_o    = csi_done;
 
 endmodule : iris_core
 
