@@ -58,7 +58,7 @@ module iris_top (
     logic [7:0] tx_tdata;
     logic       tx_tvalid, tx_tready, tx_tlast;
 
-    assign ENET1_RST_N = 1'b1;
+    assign ENET1_RST_N = rstn_i;
     ethernet I_enet_1 (
         // Clocks and Resets
         .clk_125_i          ( eth_clk_main_fr       ),
