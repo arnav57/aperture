@@ -1,3 +1,4 @@
 # use agents to help with architecture, and mostly for DV
 .agents
 AGENT.md
+__pycache__/

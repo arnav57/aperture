@@ -14,7 +14,7 @@ from .checkers import PacketResult
 from .coverage import CoverageModel
 from .csi_udp import check_csi_packets
 from .delivery import Packetizer
-from .drivers import UdpRgmiiDriver
+from .drivers import ReceivingPc, UdpRgmiiDriver
 from .events import DutEvent
 from .monitors import (CsiResultMonitor, EdgeEventMonitor, FftResultMonitor, NetMonitor, PulseValueMonitor, SampledTraceMonitor,
                        ValidStreamMonitor)
@@ -39,11 +39,12 @@ def load_scenario(name_or_path: str) -> ScenarioConfig:
 
 class IrisEnv:
     def __init__(self, dut, cfg: ScenarioConfig, seed: int, out_dir: Optional[os.PathLike] = None,
-                 max_failure_dumps: int = 20, stray_every: int = 0, pc_arp_first: bool = True):
+                 max_failure_dumps: int = 20, stray_every: int = 0, pc_arp_first: bool = True, dc: bool = False):
         """stray_every = N: slip one UDP packet that is not for the FPGA in after every N IQ payloads.
         pc_arp_first: the PC asks for the FPGA's MAC before sending (the FPGA learns the PC's MAC from that). False: it does
         not, so the FPGA has to ask by itself before its first CSI packet (as after an FPGA reset with the PC still running)."""
-        self.pc_arp_first = pc_arp_first
+        self.pc_arp_first = pc_arp_first and not dc
+        self.dc = dc                    # different cable: IQ goes into ENET1, the CSI must come out of ENET0
         self.dut = dut
         self.stray_every = stray_every
         self.has_tx = hasattr(dut, "I_tx_ctrl")        # CSI sender: check the packets it puts on the wire
@@ -57,6 +58,7 @@ class IrisEnv:
         self.packetizer = Packetizer(int(pk["payload_bytes"]), float(pk["drop_prob"]),
                                      float(pk["odd_prob"]), int(pk["ifg_bytes"]), self.seed)
         self.driver = UdpRgmiiDriver(dut, self.packetizer)
+        self.csi_pc = ReceivingPc(dut, self.packetizer) if dc else self.driver      # who gets the CSI
         self.scoreboard = Scoreboard(cfg.checks, ltf=self.probes.ltf_found is not None,
                                      fft=self.probes.fft_done is not None,
                                      csi=self.probes.csi_done is not None)
@@ -84,7 +86,11 @@ class IrisEnv:
         self.log.info("scenario %s seed %d: %d packets, %d samples, noise %.1f dBFS",
                       self.cfg.name, self.seed, len(stream.truths), stream.n_samples, stream.meta["noise_dbfs"])
 
-        await iris_powerup_seq(self.dut)
+        await iris_powerup_seq(self.dut, enet0_idle=not self.dc)
+        if self.dc:
+            self.dut.sw_dc_i.value = 1
+            await Timer(1, "us")
+            assert int(self.dut.dc_mode_o.value) == 1, "dc_mode_o is still low 1 us after sw_dc_i went high"
 
         pr = self.probes
         self.iq_mon = ValidStreamMonitor(pr.iq_valid, pr.i, pr.q, pr.clk_period_ps, "aligner").start()
@@ -113,7 +119,8 @@ class IrisEnv:
         if pr.derot_valid is not None:
             self.derot_mon = ValidStreamMonitor(pr.derot_valid, pr.derot_i, pr.derot_q, pr.clk_period_ps, "derot").start()
 
-        self.net_mon = NetMonitor(self.driver.phy.tx, self.iq_mon, on_arp=self.driver.answer_arp).start()
+        self.net_mon = NetMonitor(self.csi_pc.phy.tx, self.iq_mon, on_arp=self.csi_pc.answer_arp).start()
+        other_mon = NetMonitor(self.driver.phy.tx, self.iq_mon).start() if self.dc else None
         if self.has_tx and self.pc_arp_first:
             await self.driver.arp_handshake(self.net_mon)
 
@@ -130,7 +137,7 @@ class IrisEnv:
             iq_derot=self.derot_mon.iq() if self.derot_mon else None,
             sample_cycles=self.iq_mon.cycles(), scenario=self.cfg.name, seed=self.seed)
         if self.has_tx:
-            d, net = self.driver, self.net_mon
+            d, net = self.csi_pc, self.net_mon
             fails, self.udp_stats = check_csi_packets(net.udp, self.events, dict(
                 dst_mac=d.SRC_MAC, src_mac=d.DST_MAC, src_ip=d.DST_IP, dst_ip=d.SRC_IP, sport=d.DPORT, dport=d.SPORT))
             asked = [a.tpa for a in net.arp if a.oper == 1]
@@ -138,6 +145,8 @@ class IrisEnv:
                 fails.append(f"csi_udp: the FPGA asked for the MAC of {sorted(set(asked))}, but the PC had already introduced itself")
             if not asked and not self.pc_arp_first and self.udp_stats["sent"]:
                 fails.append("csi_udp: the FPGA never asked for the PC's MAC address, so where did it send the packets?")
+            if other_mon is not None and other_mon.udp:
+                fails.append(f"csi_udp: {len(other_mon.udp)} UDP packets came out of ENET1, but different cable mode is on")
             if net.bad or net.other:
                 fails.append(f"csi_udp: {len(net.bad)} frames with a bad FCS and {len(net.other)} unknown frames from the FPGA")
             summary.hard_fail.extend(fails)

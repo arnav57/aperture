@@ -4,6 +4,7 @@ Put SW[0] UP first (LEDG4 lights up). Put it back DOWN for csi_test.py.
     python echo_test.py                          1000 packets, slowly
     python echo_test.py --rate 640               at the speed of real 20 MSPS IQ (640 Mbit/s)
     python echo_test.py --packets 20000 --rate 640
+    python echo_test.py --dc                     different cable: SW[1] up too, packets come back on the cable in ENET0
 
 It tests the cable, the PHY, the FPGA pins, the Ethernet block and its RX filter, without any signal processing.
 """
@@ -13,7 +14,7 @@ import time
 
 import numpy as np
 
-from csi_test import Receiver, open_socket
+from csi_test import DC_FPGA, Receiver, open_dc_socket, open_socket
 
 
 def main():
@@ -21,6 +22,7 @@ def main():
     ap.add_argument("--packets", type=int, default=1000)
     ap.add_argument("--size", type=int, default=1472, help="bytes per packet, 4 to 1472 (default 1472)")
     ap.add_argument("--rate", type=float, default=20.0, help="Mbit/s, 0 = flat out (default 20)")
+    ap.add_argument("--dc", action="store_true", help="different cable: packets come back on the cable in ENET0")
     ap.add_argument("--fpga-ip", default="192.168.1.128")
     a = ap.parse_args()
     if not 4 <= a.size <= 1472:
@@ -32,7 +34,9 @@ def main():
     out = [struct.pack(">I", (start_id + n) & 0xFFFFFFFF) + pool[n % 64] for n in range(a.packets)]
     fpga = (a.fpga_ip, 6000)
     sock, pc_ip = open_socket(fpga, 5000)
-    rx = Receiver(sock)
+    rx_sock = open_dc_socket() if a.dc else sock
+    replies_from = DC_FPGA if a.dc else fpga
+    rx = Receiver(rx_sock)
     rx.start()
     print(f"PC {pc_ip}:5000 -> FPGA {a.fpga_ip}:6000, {a.packets} packets of {a.size} bytes ...")
     gap = a.size * 8 / (a.rate * 1e6) if a.rate else 0.0
@@ -49,11 +53,12 @@ def main():
     rx.running = False
     rx.join()
     sock.close()
+    rx_sock.close()
 
     ok, damaged, foreign, order, last = set(), 0, 0, 0, -1
     for data, addr in rx.packets:
         n = (struct.unpack(">I", data[:4])[0] - start_id) & 0xFFFFFFFF if len(data) >= 4 else a.packets
-        if addr != fpga or n >= a.packets:
+        if addr != replies_from or n >= a.packets:
             foreign += 1
         elif data != out[n]:
             damaged += 1
@@ -70,7 +75,8 @@ def main():
     if len(ok) == a.packets and not (damaged or order or foreign):
         print("\nALL GOOD")
     elif not rx.packets:
-        print("\nNothing came back. Is SW[0] up and LEDG4 on? Does arp -a show the FPGA?")
+        print("\nNothing came back. Is SW[0] up and LEDG4 on? Does arp -a show the FPGA?\n"
+              + ("Different cable: is SW[1] up and LEDG5 on?" if a.dc else "Is SW[1] down? With it up, packets come back on ENET0 (use --dc)."))
     elif foreign and all(len(d) == 432 for d, _ in rx.packets):
         print("\nThose are CSI packets: the FPGA is not in echo mode. Put SW[0] up.")
     elif not damaged:

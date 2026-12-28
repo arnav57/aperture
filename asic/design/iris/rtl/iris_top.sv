@@ -9,6 +9,8 @@ module iris_top (
 
     // SW[0]: 0 = send CSI, 1 = echo every UDP packet back (cable / link test)
     input wire         sw_echo_i,
+    // SW[1]: 0 = send data to ENET1, 1 = send data to ENET0
+    input wire         sw_dc_i,
 
     // Status Out
     output wire        pll_lock_o,
@@ -16,8 +18,17 @@ module iris_top (
     output wire        ltf_found_o,
     output wire        ltf_miss_o,
     output wire        echo_mode_o,
+    output wire        dc_mode_o,
 
-    // RGMII Pins
+    // RGMII Pins (ENET0/1)
+	output wire        ENET0_GTX_CLK     ,
+	output wire        ENET0_TX_EN       ,
+	output wire [3:0]  ENET0_TX_DATA     ,
+	input  wire        ENET0_RX_CLK      ,
+	input  wire        ENET0_RX_DV       ,
+	input  wire [3:0]  ENET0_RX_DATA     ,
+	output wire        ENET0_RST_N       ,
+
 	output wire        ENET1_GTX_CLK     ,
 	output wire        ENET1_TX_EN       ,
 	output wire [3:0]  ENET1_TX_DATA     ,
@@ -74,9 +85,9 @@ module iris_top (
     logic [7:0] tx_tdata;
     logic       tx_tvalid, tx_tready, tx_tlast;
 
-/// Mode switch. Only changes between packets: never while something is being sent, and never halfway
-/// through a received packet (or its second half would be echoed as a packet of its own).
+/// Mode switch. Only changes between packets
     logic sw_echo, echo_mode_r, rx_in_pkt_r, can_switch;
+    logic sw_dc, dc_mode_r;
 
     std_data_sync I_sync_sw_echo (
         .clk_i  ( dp_clk_fr   ),
@@ -85,18 +96,28 @@ module iris_top (
         .data_o ( sw_echo     )
     );
 
+    std_data_sync I_sync_sw_dc (
+        .clk_i  ( dp_clk_fr   ),
+        .rstn_i ( rstn_dp_clk ),
+        .data_i ( sw_dc_i     ),
+        .data_o ( sw_dc       )
+    );
+
     assign can_switch = ~enet1_rx_tvalid & (echo_mode_r ? ~echo_busy : (~tx_busy & ~rx_in_pkt_r));
 
     always_ff @(posedge dp_clk_fr, negedge rstn_dp_clk) begin
         if (~rstn_dp_clk) begin
             echo_mode_r <= 1'b0;
+            dc_mode_r   <= 1'b0;
             rx_in_pkt_r <= 1'b0;
         end else begin
             if (can_switch)                        echo_mode_r <= sw_echo;
+            if (can_switch)                        dc_mode_r   <= sw_dc;
             if (enet1_rx_tvalid & enet1_rx_tready) rx_in_pkt_r <= ~enet1_rx_tlast;
         end
     end
     assign echo_mode_o = echo_mode_r;
+    assign dc_mode_o   = dc_mode_r;
 
 /// Transmit mux
     assign tx_hdr_valid   = echo_mode_r ? echo_hdr_valid : csi_hdr_valid;
@@ -108,7 +129,21 @@ module iris_top (
     assign echo_hdr_ready = tx_hdr_ready &  echo_mode_r;
     assign echo_tready    = tx_tready    &  echo_mode_r;
 
+/// Transmit demux: the selected port gets the valids and gives the readys, the other one sees nothing.
+/// tdata/tlast go to both, a port ignores them while its tvalid is low.
+    logic enet0_tx_hdr_valid, enet0_tx_hdr_ready, enet0_tx_tvalid, enet0_tx_tready;
+    logic enet1_tx_hdr_valid, enet1_tx_hdr_ready, enet1_tx_tvalid, enet1_tx_tready;
+
+    assign enet0_tx_hdr_valid = tx_hdr_valid &  dc_mode_r;
+    assign enet0_tx_tvalid    = tx_tvalid    &  dc_mode_r;
+    assign enet1_tx_hdr_valid = tx_hdr_valid & ~dc_mode_r;
+    assign enet1_tx_tvalid    = tx_tvalid    & ~dc_mode_r;
+    assign tx_hdr_ready       = dc_mode_r ? enet0_tx_hdr_ready : enet1_tx_hdr_ready;
+    assign tx_tready          = dc_mode_r ? enet0_tx_tready    : enet1_tx_tready;
+
+    assign ENET0_RST_N = rstn_i;
     assign ENET1_RST_N = rstn_i;
+
     ethernet I_enet_1 (
         // Clocks and Resets
         .clk_125_i          ( eth_clk_main_fr       ),
@@ -123,11 +158,11 @@ module iris_top (
         .udp_rx_tlast       ( enet1_rx_tlast        ),
         .udp_rx_tuser       ( /* FLOATING */        ),
         // AXI-S i/f to Ethernet 1 MAC
-        .udp_tx_hdr_valid   ( tx_hdr_valid          ),
-        .udp_tx_hdr_ready   ( tx_hdr_ready          ),
+        .udp_tx_hdr_valid   ( enet1_tx_hdr_valid    ),
+        .udp_tx_hdr_ready   ( enet1_tx_hdr_ready    ),
         .udp_tx_tdata       ( tx_tdata              ),
-        .udp_tx_tvalid      ( tx_tvalid             ),
-        .udp_tx_tready      ( tx_tready             ),
+        .udp_tx_tvalid      ( enet1_tx_tvalid       ),
+        .udp_tx_tready      ( enet1_tx_tready       ),
         .udp_tx_tlast       ( tx_tlast              ),
         .udp_tx_tuser       ( 1'b0                  ),
         // Top Level ENET1 Pins
@@ -138,6 +173,44 @@ module iris_top (
         .ENET1_RX_DV        ( ENET1_RX_DV           ),
         .ENET1_RX_DATA      ( ENET1_RX_DATA         )
     );
+
+/// Ethernet 0 Stack (different cable modes): only sends, always to the PC on the second cable.
+/// Its own MAC, and its own subnet so the PC can tell the two ports apart.
+    ethernet #(
+        .LOCAL_MAC          ( 48'h02_00_00_00_00_01             ),
+        .LOCAL_IP           ( {8'd192, 8'd168, 8'd2, 8'd128}    ),
+        .TX_REPLY           ( 1'b0                              ),
+        .TX_DEST_IP         ( {8'd192, 8'd168, 8'd2, 8'd10}     )
+    ) I_enet_0 (
+        // Clocks and Resets
+        .clk_125_i          ( eth_clk_main_fr       ),
+        .clk_125_90_i       ( eth_clk_shift_fr      ),
+        .rstn_clk_125_i     ( rstn_eth_clk          ),
+        .compute_clk_i      ( dp_clk_fr             ),
+        .rstn_compute_clk_i ( rstn_dp_clk           ),
+        // AXI-S i/f from Ethernet 0 MAC (not used, always ready so nothing piles up)
+        .udp_rx_tdata       ( /* FLOATING */        ),
+        .udp_rx_tvalid      ( /* FLOATING */        ),
+        .udp_rx_tready      ( 1'b1                  ),
+        .udp_rx_tlast       ( /* FLOATING */        ),
+        .udp_rx_tuser       ( /* FLOATING */        ),
+        // AXI-S i/f to Ethernet 0 MAC (tdata/tlast are shared with ENET1)
+        .udp_tx_hdr_valid   ( enet0_tx_hdr_valid    ),
+        .udp_tx_hdr_ready   ( enet0_tx_hdr_ready    ),
+        .udp_tx_tdata       ( tx_tdata              ),
+        .udp_tx_tvalid      ( enet0_tx_tvalid       ),
+        .udp_tx_tready      ( enet0_tx_tready       ),
+        .udp_tx_tlast       ( tx_tlast              ),
+        .udp_tx_tuser       ( 1'b0                  ),
+        // Top Level ENET0 Pins (the module calls its pins ENET1_* whichever port it is on)
+        .ENET1_GTX_CLK      ( ENET0_GTX_CLK         ),
+        .ENET1_TX_EN        ( ENET0_TX_EN           ),
+        .ENET1_TX_DATA      ( ENET0_TX_DATA         ),
+        .ENET1_RX_CLK       ( ENET0_RX_CLK          ),
+        .ENET1_RX_DV        ( ENET0_RX_DV           ),
+        .ENET1_RX_DATA      ( ENET0_RX_DATA         )
+    );
+
 
 /// Iris Core
     logic               fft_done, csi_done;

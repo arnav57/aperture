@@ -16,20 +16,24 @@ class UdpRgmiiDriver:
     SRC_MAC, DST_MAC = "00:11:22:33:44:55", "02:00:00:00:00:00"   # DST = ethernet_core local_mac
     SRC_IP, DST_IP = "192.168.1.100", "192.168.1.128"            # DST = ethernet_core local_ip
     SPORT, DPORT = 5000, 6000
+    ENET = "ENET1"                 # FPGA port this PC is plugged into
 
     def __init__(self, dut, packetizer: Packetizer):
         self.packetizer = packetizer
         self.log = logging.getLogger("cocotb.iris.udp_driver")
+        def pin(name):
+            return getattr(dut, f"{self.ENET}_{name}")
+
         self.phy = RgmiiPhy(
-            dut.ENET1_TX_DATA, dut.ENET1_TX_EN, dut.ENET1_GTX_CLK,    # DUT -> PHY
-            dut.ENET1_RX_DATA, dut.ENET1_RX_DV, dut.ENET1_RX_CLK,     # PHY -> DUT
+            pin("TX_DATA"), pin("TX_EN"), pin("GTX_CLK"),    # DUT -> PHY
+            pin("RX_DATA"), pin("RX_DV"), pin("RX_CLK"),     # PHY -> DUT
             speed=1e9,
         )
         self.phy.rx.ifg = packetizer.ifg_bytes
         self.phy.rx.queue_occupancy_limit_frames = 1    # keep the queue short, so ARP replies do not wait behind all the IQ
         # cocotbext-eth logs every frame (with payload) at INFO: thousands of KB-long lines that
         # slow the sim and bury the DVIP output. Keep only warnings and errors.
-        for sig in (dut.ENET1_RX_DATA, dut.ENET1_TX_DATA):
+        for sig in (pin("RX_DATA"), pin("TX_DATA")):
             logging.getLogger(f"cocotb.{sig._path}").setLevel(logging.WARNING)
         self._hdr = Ether(src=self.SRC_MAC, dst=self.DST_MAC) / IP(src=self.SRC_IP, dst=self.DST_IP) \
             / UDP(sport=self.SPORT, dport=self.DPORT)
@@ -88,3 +92,12 @@ class UdpRgmiiDriver:
                 self.strays_sent += 1
         await self.phy.rx.wait()
         return log
+
+
+class ReceivingPc(UdpRgmiiDriver):
+    """The PC on the second cable (different cable modes): only listens, and answers the FPGA's ARP question.
+    The addresses are the parameters of I_enet_0 in iris_top."""
+    SRC_MAC, DST_MAC = "00:11:22:33:44:77", "02:00:00:00:00:01"   # DST = LOCAL_MAC
+    SRC_IP, DST_IP = "192.168.2.10", "192.168.2.128"             # SRC = TX_DEST_IP, DST = LOCAL_IP
+    SPORT, DPORT = 5001, 5001                                    # SPORT = TX_DEST_PORT, DPORT = TX_SRC_PORT
+    ENET = "ENET0"

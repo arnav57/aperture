@@ -4,6 +4,7 @@
     python csi_test.py --packets 20            20 packets, the same ones as iris_stf_det_test
     python csi_test.py --packets 20 --rate 20  the same at real-time speed (20 million samples per second)
     python csi_test.py --scenario corners_level_low --packets 20
+    python csi_test.py --packets 20 --dc       different cable mode: SW[1] up, second cable in ENET0
 
 The IQ comes from the simulation's generator (asic/dv/common/wifi), so the true channel and CFO of every packet are known.
 PC setup: Ethernet port at 192.168.1.x / 255.255.255.0, cable in ENET1. Needs numpy and pyyaml.
@@ -123,6 +124,21 @@ def open_socket(fpga, pc_port):
     return sock, pc_ip
 
 
+DC_PC, DC_FPGA = ("192.168.2.10", 5001), ("192.168.2.128", 5001)     # second cable: TX_DEST_* / LOCAL_IP of I_enet_0 in iris_top
+
+
+def open_dc_socket():
+    """Socket for the second cable (different cable modes): only receives."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
+    try:
+        sock.bind(DC_PC)
+    except OSError:
+        sys.exit(f"No network port on this PC has the address {DC_PC[0]}. Set it on the port that goes to ENET0 (cmd as administrator):\n"
+                 f'  netsh interface ip set address name="Ethernet 2" static {DC_PC[0]} 255.255.255.0')
+    return sock
+
+
 def send_stream(sock, addr, payloads, rate_msps):
     """Sends all payloads at rate_msps million samples per second (0 = flat out). Returns the rate it managed."""
     start, sent = time.perf_counter(), 0
@@ -146,6 +162,7 @@ def main():
     ap.add_argument("--fpga-ip", default="192.168.1.128")
     ap.add_argument("--fpga-port", type=int, default=6000)
     ap.add_argument("--pc-port", type=int, default=5000)
+    ap.add_argument("--dc", action="store_true", help="different cable: the CSI comes back on the cable in ENET0")
     ap.add_argument("--save", metavar="FILE.npz", help="save the CSI, the true channels and the CFOs")
     a = ap.parse_args()
 
@@ -158,10 +175,12 @@ def main():
 
     fpga = (a.fpga_ip, a.fpga_port)
     sock, pc_ip = open_socket(fpga, a.pc_port)
-    rx = Receiver(sock)
+    rx_sock = open_dc_socket() if a.dc else sock
+    replies_from = DC_FPGA if a.dc else fpga
+    rx = Receiver(rx_sock)
     rx.start()
 
-    print(f"PC {pc_ip}:{a.pc_port} -> FPGA {fpga[0]}:{fpga[1]}")
+    print(f"PC {pc_ip}:{a.pc_port} -> FPGA {fpga[0]}:{fpga[1]}" + (f", CSI on the second cable at {DC_PC[0]}:{DC_PC[1]}" if a.dc else ""))
     print(f"sending {len(truths)} WiFi packets: {stream.n_samples} samples in {len(payloads)} UDP packets ...")
     speed = send_stream(sock, fpga, payloads, a.rate)
     rx.last = time.perf_counter()
@@ -170,12 +189,13 @@ def main():
     rx.running = False
     rx.join()
     sock.close()
+    rx_sock.close()
     print(f"sent at {speed:.2f} million samples per second, {len(rx.packets)} UDP packets came back\n")
 
     good, problems = [], []
     for data, addr in rx.packets:
         p = parse_csi(data)
-        if addr != fpga:
+        if addr != replies_from:
             problems.append(f"a packet came from {addr[0]}:{addr[1]}, not from the FPGA (ignored)")
         elif isinstance(p, str):
             problems.append(f"bad CSI packet: {p}")
@@ -223,6 +243,8 @@ def main():
               f"  1. arp -a shows {a.fpga_ip} as 02-00-00-00-00-00 (ping it first; the ping itself always times out)\n"
               "  2. Windows Firewall: allow python on public networks\n"
               "  3. press KEY0 to reset the FPGA, wait 5 seconds, run this again\n"
+              + ("  -  different cable: is SW[1] up (LEDG5 on), and does the port to ENET0 say 1.0 Gbps?\n" if a.dc else
+                 "  -  is SW[1] down? With it up, the CSI goes out of ENET0 (use --dc)\n") +
               "  4. Wireshark on the Ethernet port, filter 'udp.port == 6000': do the CSI packets reach the PC at all?")
     sys.exit(0 if ok else 1)
 

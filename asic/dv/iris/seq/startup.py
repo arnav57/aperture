@@ -4,11 +4,18 @@ from cocotb.triggers import RisingEdge, Timer
 
 from dv.common.uvc import ClockMonitor, ResetMonitor
 
-async def iris_powerup_seq(dut):
+async def iris_powerup_seq(dut, enet0_idle=True):
 
-    # slide switches: CSI mode unless a test flips them later
-    if hasattr(dut, "sw_echo_i"):
-        dut.sw_echo_i.value = 0
+    # slide switches: CSI on the same cable unless a test flips them later
+    for sw in ("sw_echo_i", "sw_dc_i"):
+        if hasattr(dut, sw):
+            getattr(dut, sw).value = 0
+
+    # nothing plugged into ENET0 (a test that uses it drives these pins itself)
+    if enet0_idle:
+        for pin in ("ENET0_RX_CLK", "ENET0_RX_DV", "ENET0_RX_DATA"):
+            if hasattr(dut, pin):
+                getattr(dut, pin).value = 0
 
     # create internal clock and reset monitors
     eth_clk_main_mon   = ClockMonitor(dut.eth_clk_main, 8, name="eth_clk_main").start()
