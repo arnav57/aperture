@@ -29,6 +29,22 @@ module fft_butterfly #(
 
 );
 
+// flop B and W for timing purposes, fft_buf is BRAM, which is apparently slow
+    logic signed [INPUT_WIDTH-1:0] B_re_d1r, B_im_d1r, W_re_d1r, W_im_d1r;
+    always_ff @(posedge clk_i, negedge rstn_i) begin
+        if (~rstn_i) begin
+            B_re_d1r <= INPUT_WIDTH'(0);
+            B_im_d1r <= INPUT_WIDTH'(0);
+            W_re_d1r <= INPUT_WIDTH'(0);
+            W_im_d1r <= INPUT_WIDTH'(0);
+        end else begin
+            B_re_d1r <= B_re_i;
+            B_im_d1r <= B_im_i;
+            W_re_d1r <= W_re_i;
+            W_im_d1r <= W_im_i;
+        end
+    end
+
 
 // compute t = B * W. This takes 3 cc
     logic signed [2*INPUT_WIDTH:0] t_re, t_im;
@@ -38,10 +54,10 @@ module fft_butterfly #(
      ) cmp_mul (
     	.clk_i (clk_i),
     	.rstn_i(rstn_i),
-    	.a_i   (B_re_i),
-    	.b_i   (B_im_i),
-    	.c_i   (W_re_i),
-    	.d_i   (W_im_i),
+    	.a_i   (B_re_d1r),
+    	.b_i   (B_im_d1r),
+    	.c_i   (W_re_d1r),
+    	.d_i   (W_im_d1r),
     	.x_o   (t_re),
     	.y_o   (t_im)
     );
@@ -60,23 +76,27 @@ module fft_butterfly #(
 
 
 
-// latency match the A bus (delay it by 3 cc)
-    logic signed [INPUT_WIDTH-1:0] A_re_d1r, A_re_d2r, A_re_d3r, A_im_d1r, A_im_d2r, A_im_d3r;
+// latency match the A bus (delay it by 4 cc)
+    logic signed [INPUT_WIDTH-1:0] A_re_d1r, A_re_d2r, A_re_d3r, A_re_d4r, A_im_d1r, A_im_d2r, A_im_d3r, A_im_d4r;
     always_ff @(posedge clk_i, negedge rstn_i) begin
         if (~rstn_i) begin
             A_re_d1r <= 'd0;
             A_re_d2r <= 'd0;
             A_re_d3r <= 'd0;
+            A_re_d4r <= 'd0;
             A_im_d1r <= 'd0;
             A_im_d2r <= 'd0;
             A_im_d3r <= 'd0;
+            A_im_d4r <= 'd0;
         end else begin
             A_re_d1r <= A_re_i;
             A_re_d2r <= A_re_d1r;
             A_re_d3r <= A_re_d2r;
+            A_re_d4r <= A_re_d3r;
             A_im_d1r <= A_im_i;
             A_im_d2r <= A_im_d1r;
             A_im_d3r <= A_im_d2r;
+            A_im_d4r <= A_im_d3r;
         end
     end
 
@@ -90,11 +110,11 @@ module fft_butterfly #(
              x_im <= 'd0;
              y_im <= 'd0;
         end else begin
-            x_re <= A_re_d3r + t_re_scaled;
-            x_im <= A_im_d3r + t_im_scaled;
+            x_re <= A_re_d4r + t_re_scaled;
+            x_im <= A_im_d4r + t_im_scaled;
 
-            y_re <= A_re_d3r - t_re_scaled;
-            y_im <= A_im_d3r - t_im_scaled;
+            y_re <= A_re_d4r - t_re_scaled;
+            y_im <= A_im_d4r - t_im_scaled;
         end
     end
 

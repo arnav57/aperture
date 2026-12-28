@@ -21,6 +21,10 @@ set_false_path -from [get_ports {rstn_i}] -to *
 # Static status output (LED)
 set_false_path -from * -to [get_ports {pll_lock_o}]
 
+# Slide switch (synchronized in iris_top) and its LED
+set_false_path -from [get_ports {sw_echo_i}] -to *
+set_false_path -from * -to [get_ports {echo_mode_o}]
+
 # Reset / control synchronizer false paths (std_rstn_sync / std_clk_ctrl)
 set_false_path -to [get_registers -nowarn *I_rstn_sync_clk_ctrl|I_rst_sync|flop_r*]
 set_false_path -to [get_registers -nowarn *I_data_sync_clk_en_s3r|flop_r*]

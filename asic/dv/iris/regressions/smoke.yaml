@@ -7,4 +7,6 @@ runs:
   - {tb: fft, top: fft, test: fft_test}
   - {tb: csi, top: csi, test: csi_test}
   - {tb: tx, top: tx_ctrl, test: tx_ctrl_test}
+  - {tb: tx, top: tx_echo_ctrl, test: tx_echo_ctrl_test}
+  - {tb: iris, top: iris_top, test: iris_echo_test}
   - {tb: cordic, top: cordic, test: cordic_base_test}

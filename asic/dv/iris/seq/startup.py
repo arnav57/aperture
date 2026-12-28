@@ -6,6 +6,10 @@ from dv.common.uvc import ClockMonitor, ResetMonitor
 
 async def iris_powerup_seq(dut):
 
+    # slide switches: CSI mode unless a test flips them later
+    if hasattr(dut, "sw_echo_i"):
+        dut.sw_echo_i.value = 0
+
     # create internal clock and reset monitors
     eth_clk_main_mon   = ClockMonitor(dut.eth_clk_main, 8, name="eth_clk_main").start()
     eth_clk_shift_mon  = ClockMonitor(dut.eth_clk_shift, 8, name="eth_clk_shift").start()

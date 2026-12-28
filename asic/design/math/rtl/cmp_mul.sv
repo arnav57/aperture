@@ -20,8 +20,8 @@ module cmp_mul #(
     localparam int PROD_WIDTH = 2*INPUT_WIDTH + 1;
 
     // Stage 1: pre-adders + operand delay
-    logic signed [INPUT_WIDTH:0]   a_add_b_r, m2_r, m3_r;  // a+b, d-c, c+d
-    logic signed [INPUT_WIDTH-1:0] a_d1r, b_d1r, c_d1r;
+    (* dont_retime *) logic signed [INPUT_WIDTH:0]   a_add_b_r, m2_r, m3_r;  // a+b, d-c, c+d
+    (* dont_retime *) logic signed [INPUT_WIDTH-1:0] a_d1r, b_d1r, c_d1r;
 
     always_ff @(posedge clk_i, negedge rstn_i) begin
         if (~rstn_i) begin

@@ -7,11 +7,15 @@ module iris_top (
     input wire         refclk_i,
     input wire         rstn_i,
 
+    // SW[0]: 0 = send CSI, 1 = echo every UDP packet back (cable / link test)
+    input wire         sw_echo_i,
+
     // Status Out
     output wire        pll_lock_o,
     output wire        stf_det_o,
     output wire        ltf_found_o,
     output wire        ltf_miss_o,
+    output wire        echo_mode_o,
 
     // RGMII Pins
 	output wire        ENET1_GTX_CLK     ,
@@ -51,12 +55,58 @@ module iris_top (
 /// Ethernet 1 Stack
 
     logic [7:0] enet1_rx_tdata;
-    logic       enet1_rx_tvalid, enet1_rx_tlast;
+    logic       enet1_rx_tvalid, enet1_rx_tready, enet1_rx_tlast;
 
-    // tx_ctrl -> ethernet
+    // CSI sender (tx_ctrl)
+    logic       csi_hdr_valid, csi_hdr_ready;
+    logic [7:0] csi_tdata;
+    logic       csi_tvalid, csi_tready, csi_tlast;
+    logic       tx_busy;
+
+    // echo (tx_echo_ctrl)
+    logic       echo_hdr_valid, echo_hdr_ready;
+    logic [7:0] echo_tdata;
+    logic       echo_tvalid, echo_tready, echo_tlast;
+    logic       echo_busy;
+
+    // whichever of the two is selected -> ethernet
     logic       tx_hdr_valid, tx_hdr_ready;
     logic [7:0] tx_tdata;
     logic       tx_tvalid, tx_tready, tx_tlast;
+
+/// Mode switch. Only changes between packets: never while something is being sent, and never halfway
+/// through a received packet (or its second half would be echoed as a packet of its own).
+    logic sw_echo, echo_mode_r, rx_in_pkt_r, can_switch;
+
+    std_data_sync I_sync_sw_echo (
+        .clk_i  ( dp_clk_fr   ),
+        .rstn_i ( rstn_dp_clk ),
+        .data_i ( sw_echo_i   ),
+        .data_o ( sw_echo     )
+    );
+
+    assign can_switch = ~enet1_rx_tvalid & (echo_mode_r ? ~echo_busy : (~tx_busy & ~rx_in_pkt_r));
+
+    always_ff @(posedge dp_clk_fr, negedge rstn_dp_clk) begin
+        if (~rstn_dp_clk) begin
+            echo_mode_r <= 1'b0;
+            rx_in_pkt_r <= 1'b0;
+        end else begin
+            if (can_switch)                        echo_mode_r <= sw_echo;
+            if (enet1_rx_tvalid & enet1_rx_tready) rx_in_pkt_r <= ~enet1_rx_tlast;
+        end
+    end
+    assign echo_mode_o = echo_mode_r;
+
+/// Transmit mux
+    assign tx_hdr_valid   = echo_mode_r ? echo_hdr_valid : csi_hdr_valid;
+    assign tx_tvalid      = echo_mode_r ? echo_tvalid    : csi_tvalid;
+    assign tx_tdata       = echo_mode_r ? echo_tdata     : csi_tdata;
+    assign tx_tlast       = echo_mode_r ? echo_tlast     : csi_tlast;
+    assign csi_hdr_ready  = tx_hdr_ready & ~echo_mode_r;
+    assign csi_tready     = tx_tready    & ~echo_mode_r;
+    assign echo_hdr_ready = tx_hdr_ready &  echo_mode_r;
+    assign echo_tready    = tx_tready    &  echo_mode_r;
 
     assign ENET1_RST_N = rstn_i;
     ethernet I_enet_1 (
@@ -69,7 +119,7 @@ module iris_top (
         // AXI-S i/f from Ethernet 1 MAC
         .udp_rx_tdata       ( enet1_rx_tdata        ),
         .udp_rx_tvalid      ( enet1_rx_tvalid       ),
-        .udp_rx_tready      ( 1'b1                  ),
+        .udp_rx_tready      ( enet1_rx_tready       ),
         .udp_rx_tlast       ( enet1_rx_tlast        ),
         .udp_rx_tuser       ( /* FLOATING */        ),
         // AXI-S i/f to Ethernet 1 MAC
@@ -90,16 +140,17 @@ module iris_top (
     );
 
 /// Iris Core
-    logic               fft_done, csi_done, tx_busy;
+    logic               fft_done, csi_done;
     logic signed [15:0] cfo_angle;
     logic        [5:0]  csi_rd_addr;
     logic        [63:0] csi_rd_data;
 
+    // the core has no tready and would count a stalled byte twice, so it gets no data at all in echo mode
     iris_core I_core (
         .clk_i              ( dp_clk_fr                 ),
         .rstn_i             ( rstn_dp_clk               ),
         .enet1_rx_tdata     ( enet1_rx_tdata            ),
-        .enet1_rx_tvalid    ( enet1_rx_tvalid           ),
+        .enet1_rx_tvalid    ( enet1_rx_tvalid & ~echo_mode_r ),
         .enet1_rx_tlast     ( enet1_rx_tlast            ),
         .stf_det_o          ( stf_det_o                 ),
         .ltf_found_o        ( ltf_found_o               ),
@@ -124,12 +175,32 @@ module iris_top (
         .csi_rd_data_i      ( csi_rd_data               ),
         .busy_o             ( tx_busy                   ),
         // to ethernet
-        .hdr_valid_o        ( tx_hdr_valid              ),
-        .hdr_ready_i        ( tx_hdr_ready              ),
-        .tready_i           ( tx_tready                 ),
-        .tdata_o            ( tx_tdata                  ),
-        .tvalid_o           ( tx_tvalid                 ),
-        .tlast_o            ( tx_tlast                  )
+        .hdr_valid_o        ( csi_hdr_valid             ),
+        .hdr_ready_i        ( csi_hdr_ready             ),
+        .tready_i           ( csi_tready                ),
+        .tdata_o            ( csi_tdata                 ),
+        .tvalid_o           ( csi_tvalid                ),
+        .tlast_o            ( csi_tlast                 )
+    );
+
+/// Echo
+    tx_echo_ctrl I_tx_echo_ctrl (
+        .clk_i              ( dp_clk_fr                 ),
+        .rstn_i             ( rstn_dp_clk               ),
+        .en_i               ( echo_mode_r               ),
+        // from ethernet RX
+        .rx_tdata_i         ( enet1_rx_tdata            ),
+        .rx_tvalid_i        ( enet1_rx_tvalid           ),
+        .rx_tlast_i         ( enet1_rx_tlast            ),
+        .rx_tready_o        ( enet1_rx_tready           ),
+        // to ethernet TX
+        .hdr_valid_o        ( echo_hdr_valid            ),
+        .hdr_ready_i        ( echo_hdr_ready            ),
+        .tdata_o            ( echo_tdata                ),
+        .tvalid_o           ( echo_tvalid               ),
+        .tlast_o            ( echo_tlast                ),
+        .tready_i           ( echo_tready               ),
+        .busy_o             ( echo_busy                 )
     );
 
 endmodule : iris_top

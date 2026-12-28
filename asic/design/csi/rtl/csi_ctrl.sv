@@ -21,10 +21,15 @@ module csi_ctrl (
     output wire        csi_wr_en_o
 );
 
+// Add flops for timing
+    logic [35:0] fft_rd_data_d1r;
+    logic [5:0]  csi_wr_addr_d1r;
+    logic        csi_wr_en_d1r, csi_done_d1r;
+
 // sign extend the I and Q values to be 32 wide each.
     logic signed [31:0] csi_i, csi_q;
-    assign csi_i = { {14{fft_rd_data_i[35]}}, fft_rd_data_i[35:18] };
-    assign csi_q = { {14{fft_rd_data_i[17]}}, fft_rd_data_i[17:0]  };
+    assign csi_i = { {14{fft_rd_data_d1r[35]}}, fft_rd_data_d1r[35:18] };
+    assign csi_q = { {14{fft_rd_data_d1r[17]}}, fft_rd_data_d1r[17:0]  };
 
 // perform the correct negation
     localparam logic [0:51] LTF_NEG = { 26'b0011_0010_1000_0001_1001_0100_00,
@@ -73,6 +78,21 @@ module csi_ctrl (
         end
     end
 
+// flops for timing
+    always_ff @(posedge clk_i, negedge rstn_i) begin
+        if (~rstn_i) begin
+            fft_rd_data_d1r <= 36'd0;
+            csi_wr_addr_d1r <= 6'd0;
+            csi_wr_en_d1r   <= 1'd0;
+            csi_done_d1r    <= 1'd0;
+        end else begin
+            fft_rd_data_d1r <= fft_rd_data_i;
+            csi_wr_addr_d1r <= cnt_r - COUNT_WIDTH'(1);
+            csi_wr_en_d1r   <= (csi_st_r == READ) & (cnt_r != COUNT_WIDTH'(0));
+            csi_done_d1r    <= csi_done_r;
+        end
+    end
+
 // map cnt_r to fft_rd_addr
     logic [5:0] fft_rd_addr;
     always_comb begin
@@ -84,10 +104,9 @@ module csi_ctrl (
     end
     assign fft_rd_addr_o = fft_rd_addr;
 
-
-    assign csi_wr_addr_o = cnt_r - COUNT_WIDTH'(1);
-    assign csi_done_o    = csi_done_r;
-    assign csi_wr_en_o   = (csi_st_r == READ) & (cnt_r != COUNT_WIDTH'(0));
+    assign csi_wr_addr_o = csi_wr_addr_d1r;
+    assign csi_done_o    = csi_done_d1r;
+    assign csi_wr_en_o   = csi_wr_en_d1r;
     assign csi_wr_data_o = (flip) ? { -csi_i, -csi_q } : { csi_i, csi_q };
 
 endmodule : csi_ctrl

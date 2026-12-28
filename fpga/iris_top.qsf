@@ -116,6 +116,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/csi/rtl/csi.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/csi/rtl/csi_ctrl.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/csi/rtl/csi_buf.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/tx/rtl/tx_ctrl.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/tx/rtl/tx_echo_ctrl.sv
 
 # cordic
 set_global_assignment -name SYSTEMVERILOG_FILE ../asic/design/cordic/rtl/cordic.sv
@@ -163,6 +164,11 @@ set_location_assignment PIN_E22 -to stf_det_o
 # ltf_found / ltf_miss to LEDG[2] / LEDG[3]
 set_location_assignment PIN_E25 -to ltf_found_o
 set_location_assignment PIN_E24 -to ltf_miss_o
+
+# echo mode: SW[0] turns it on, LEDG[4] shows it is on
+set_instance_assignment -name IO_STANDARD "2.5 V" -to sw_echo_i
+set_location_assignment PIN_AB28 -to sw_echo_i
+set_location_assignment PIN_H21 -to echo_mode_o
 
 
 # Ethernet: ENET1 RGMII (Marvell Alaska 88E1111, 2.5 V bank)

@@ -35,7 +35,7 @@ module fft_ctrl (
 
     localparam int COPY_COUNT_MAX    = 64;
     localparam int FFT_COUNT_MAX     = 191;
-    localparam int WAIT_COUNT_MAX    = 3;
+    localparam int WAIT_COUNT_MAX    = 4;
 
     localparam int COPY_COUNT_WIDTH  = $clog2(COPY_COUNT_MAX + 1);
     localparam int FFT_COUNT_WIDTH   = $clog2(FFT_COUNT_MAX + 1);

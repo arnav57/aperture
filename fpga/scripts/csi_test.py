@@ -27,7 +27,7 @@ sys.path.insert(0, str(ASIC))
 from dv.common.wifi.csi_udp import MAGIC, N_SLOTS, PAYLOAD_BYTES     # noqa: E402
 from dv.common.wifi.delivery import Packetizer                       # noqa: E402
 from dv.common.wifi.phy import USED_K                                # noqa: E402
-from dv.common.wifi.scenario import Scenario, ScenarioConfig         # noqa: E402
+from dv.common.wifi.scenario import Range, Scenario, ScenarioConfig  # noqa: E402
 from dv.common.wifi.truth import bar16_to_hz, wrap16                 # noqa: E402
 
 
@@ -107,6 +107,22 @@ def match(rx_angles, truths, tol_hz):
     return pairs
 
 
+def open_socket(fpga, pc_port):
+    """UDP socket on the PC's address that is on the FPGA's network. Returns (socket, that address)."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.connect(fpga)
+    pc_ip = probe.getsockname()[0]
+    probe.close()
+    net = fpga[0].rsplit(".", 1)[0]
+    if pc_ip.rsplit(".", 1)[0] != net:
+        sys.exit(f"The PC would use {pc_ip} to reach {fpga[0]}: that is not the FPGA's network.\n"
+                 f"Give the Ethernet port an address like {net}.10, and check that the cable is in.")
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
+    sock.bind((pc_ip, pc_port))
+    return sock, pc_ip
+
+
 def send_stream(sock, addr, payloads, rate_msps):
     """Sends all payloads at rate_msps million samples per second (0 = flat out). Returns the rate it managed."""
     start, sent = time.perf_counter(), 0
@@ -141,16 +157,7 @@ def main():
     truths = stream.truths
 
     fpga = (a.fpga_ip, a.fpga_port)
-    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)         # which of the PC's addresses is on the FPGA's network?
-    probe.connect(fpga)
-    pc_ip = probe.getsockname()[0]
-    probe.close()
-    if pc_ip.rsplit(".", 1)[0] != a.fpga_ip.rsplit(".", 1)[0]:
-        sys.exit(f"The PC would use {pc_ip} to reach {a.fpga_ip}: that is not the FPGA's network.\n"
-                 f"Give the Ethernet port an address like {a.fpga_ip.rsplit('.', 1)[0]}.10, and check that the cable is in.")
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
-    sock.bind((pc_ip, a.pc_port))
+    sock, pc_ip = open_socket(fpga, a.pc_port)
     rx = Receiver(sock)
     rx.start()
 

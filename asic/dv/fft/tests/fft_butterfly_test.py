@@ -18,7 +18,7 @@ import numpy as np
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, Timer
 
-LATENCY = 4
+LATENCY = 5
 W_ONE = 1 << 14              # stored value of a twiddle of 1.0
 MAX_ERR = 0.75 + 1e-6
 PORTS_IN = ("A_re_i", "A_im_i", "B_re_i", "B_im_i", "W_re_i", "W_im_i")
