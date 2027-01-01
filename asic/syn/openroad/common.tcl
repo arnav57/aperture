@@ -5,7 +5,7 @@ proc env_or {name default} {
     return $default
 }
 
-set TOP      [env_or TOP iris_core]
+set TOP      [env_or TOP iris_asic_top]
 set BUILD    [file normalize [env_or BUILD build]]
 set PDK      [file normalize $::env(PDK_DIR)]
 set SDC      [file normalize [env_or SDC [file dirname [info script]]/constraints.sdc]]

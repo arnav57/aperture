@@ -9,6 +9,7 @@ global_route -guide_file $BUILD/route.guide -congestion_iterations 30 -verbose
 
 estimate_parasitics -global_routing
 repair_design
+repair_timing -setup_margin 0.1 -hold_margin 0.05    ;# real route lengths now, keep a little spare for detailed routing
 global_route -start_incremental
 detailed_placement
 global_route -end_incremental -congestion_iterations 30

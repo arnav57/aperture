@@ -2,3 +2,4 @@
 .agents
 AGENT.md
 __pycache__/
+*.qws

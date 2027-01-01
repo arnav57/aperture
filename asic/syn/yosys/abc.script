@@ -1,0 +1,10 @@
+strash
+dc2
+&get -n
+&dch -f
+&nf
+&put
+buffer -c
+upsize {D}
+dnsize {D}
+stime -p

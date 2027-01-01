@@ -1,5 +1,5 @@
-# Timing constraints for iris_core. CLK_PERIOD_NS comes from the Makefile (default 6.67 ns = 150 MHz dp_clk).
-set clk_period [expr {[info exists ::env(CLK_PERIOD_NS)] ? $::env(CLK_PERIOD_NS) : 6.67}]
+# Timing constraints for iris_asic_top. CLK_PERIOD_NS comes from the Makefile (default 10.0 ns = 100 MHz; 20 MSPS radio data needs at least 80 MHz).
+set clk_period [expr {[info exists ::env(CLK_PERIOD_NS)] ? $::env(CLK_PERIOD_NS) : 10.0}]
 
 create_clock -name clk -period $clk_period [get_ports clk_i]
 set_clock_uncertainty 0.15 [get_clocks clk]

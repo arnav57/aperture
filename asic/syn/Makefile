@@ -14,8 +14,8 @@
 #            YOSYS SV2V OPENROAD KLAYOUT
 # OpenROAD/KLayout are Linux/macOS tools: run those stages from WSL2 on Windows.
 
-TOP              ?= iris_core
-CLK_PERIOD_NS    ?= 6.67
+TOP              ?= iris_asic_top
+CLK_PERIOD_NS    ?= 10.0
 CORE_UTILIZATION ?= 40
 PLACE_DENSITY    ?= 0.60
 FRONTEND         ?= slang
@@ -37,7 +37,7 @@ PERIOD_PS = $(shell awk 'BEGIN{printf "%d", $(CLK_PERIOD_NS)*1000}')
 export TOP CLK_PERIOD_NS CORE_UTILIZATION PLACE_DENSITY PDK_DIR
 export BUILD := $(OUT)
 
-OR = $(OPENROAD) -exit -no_splash
+OR = $(OPENROAD) -exit -no_splash -threads max
 
 .PHONY: all pdk yosys floorplan place cts route final gds clean
 all: gds
@@ -60,7 +60,8 @@ ifeq ($(FRONTEND),sv2v)
 	$(MAKE) $(OUT)/$(TOP)_sv2v.v
 	echo "read_verilog -sv $(OUT)/$(TOP)_sv2v.v" > $@
 else
-	echo "plugin -i slang" > $@
+	# newer Yosys has read_slang built in, older ones need the plugin
+	$(YOSYS) -p "help read_slang" | grep -q "read_slang \[options\]" && : > $@ || echo "plugin -i slang" > $@
 	echo "read_slang --top $(TOP) -D SYNTHESIS $(FILES)" >> $@
 endif
 
@@ -68,6 +69,7 @@ yosys $(OUT)/$(TOP)_netlist.v: $(OUT)/read.ys
 	@test -f "$(LIB)" || { echo "liberty not found: $(LIB) (run 'make pdk' or set LIB=)"; exit 1; }
 	sed -e 's|__LIB__|$(LIB)|g' -e 's|__TOP__|$(TOP)|g' \
 	    -e 's|__PERIOD_PS__|$(PERIOD_PS)|g' -e 's|__OUT__|$(OUT)|g' yosys/synth.ys > $(OUT)/run_$(TOP).ys
+	tr -d '\r' < yosys/abc.script > $(OUT)/abc.script    # ABC does not accept CRLF
 	$(YOSYS) -l $(OUT)/$(TOP)_synth.log -s $(OUT)/run_$(TOP).ys
 	@echo "--- $(OUT)/$(TOP)_stat.rpt ---"; tail -n 25 $(OUT)/$(TOP)_stat.rpt
 

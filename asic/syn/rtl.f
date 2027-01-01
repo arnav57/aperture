@@ -1,5 +1,9 @@
-# RTL for the ASIC-targetable datapath (iris_core). Paths relative to aperture/asic/synth.
+# RTL for the ASIC: iris_asic_top = iris_core + tx_ctrl. Paths relative to aperture/asic/syn.
 # iris_top / iris_pll / ethernet/* are FPGA-only (Altera PLL, verilog-ethernet): not listed.
+../design/iris/rtl/iris_asic_top.sv
+../design/common/rtl/std_data_sync.sv
+../design/common/rtl/std_rstn_sync.sv
+../design/tx/rtl/tx_ctrl.sv
 ../design/iris/rtl/iris_byte_align.sv
 ../design/iris/rtl/iris_core.sv
 ../design/stf_det/rtl/stf_det.sv
